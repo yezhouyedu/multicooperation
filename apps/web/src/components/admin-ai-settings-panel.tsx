@@ -2,6 +2,7 @@
 
 import { adminFetch } from '@/lib/admin-auth';
 import { useEffect, useState } from 'react';
+import { LoaderCircle, Radio } from 'lucide-react';
 
 const serverBaseUrl = process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001';
 const fetch = adminFetch;
@@ -18,6 +19,10 @@ const DEFAULT_SYSTEM_PROMPT = [
 ].join('\n');
 
 type AiSettings = {
+  aiConfigVersion?: string;
+  basicThinking?: boolean;
+  advancedThinking?: boolean;
+  advancedReasoningEffort?: string;
   basicBaseUrl: string;
   basicModel: string;
   basicDisplayName: string;
@@ -32,15 +37,48 @@ type AiSettings = {
   systemPromptSide: string;
 };
 
+function Probe({ level, settings, disabled }: { level: 'BASIC' | 'ADVANCED'; settings: AiSettings; disabled: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState('');
+  const advanced = level === 'ADVANCED';
+  const thinking = advanced ? settings.advancedThinking : settings.basicThinking;
+  async function run() {
+    setBusy(true);
+    setResult('');
+    try {
+      const response = await fetch(`${serverBaseUrl}/admin/ai-settings/probe`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ level }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || '连接失败');
+      if (data.aiConfigVersion !== settings.aiConfigVersion) throw new Error('配置已变化，请刷新');
+      setResult(`${data.responseModel || data.requestedModel} · 首正文 ${data.firstContentLatencyMs} ms · 全程 ${data.totalMs} ms · 输入 / 输出 / 推理 tokens：${data.promptTokens ?? '-'} / ${data.completionTokens ?? '-'} / ${data.reasoningTokens ?? '-'}`);
+    } catch (err) { setResult(err instanceof Error ? err.message : '测试失败'); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-[#e5e6eb] pt-3 text-xs text-[#4e5969]">
+      <span>思考：{thinking ? `开启 (${settings.advancedReasoningEffort})` : '关闭'}</span>
+      <span>图片：{advanced ? '允许' : '禁止'}</span>
+      <button type="button" disabled={disabled || busy} onClick={() => void run()}
+        className="ml-auto inline-flex items-center gap-2 text-[#165dff] disabled:opacity-50">
+        {busy ? <LoaderCircle size={15} className="animate-spin" /> : <Radio size={15} />}
+        {busy ? '测试中' : '测试已保存配置（计费）'}
+      </button>
+      {result && <div role="status" className="w-full break-words">{result}</div>}
+    </div>
+  );
+}
+
 export function AdminAiSettingsPanel() {
   const [settings, setSettings] = useState<AiSettings>({
     basicBaseUrl: 'https://api.deepseek.com',
-    basicModel: 'deepseek-chat',
+    basicModel: 'deepseek-flash',
     basicDisplayName: 'aiseek',
     basicApiKey: '',
     basicContextLimit: 20,
     advancedBaseUrl: 'https://api.deepseek.com',
-    advancedModel: 'deepseek-chat',
+    advancedModel: 'deepseek-flash',
     advancedDisplayName: 'aiseek pro',
     advancedApiKey: '',
     advancedContextLimit: 20,
@@ -48,6 +86,7 @@ export function AdminAiSettingsPanel() {
     systemPromptSide: '',
   });
   const [loaded, setLoaded] = useState(false);
+  const [saved, setSaved] = useState<AiSettings>();
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
   const [showBasicKey, setShowBasicKey] = useState(false);
@@ -58,7 +97,9 @@ export function AdminAiSettingsPanel() {
     try {
       const res = await fetch(`${serverBaseUrl}/admin/ai-settings`, { cache: 'no-store' });
       const data = (await res.json()) as { settings: AiSettings };
-      if (data.settings) setSettings(data.settings);
+      if (!res.ok || !data.settings) throw new Error();
+      setSettings(data.settings);
+      setSaved(data.settings);
       setLoaded(true);
       setStatus('');
     } catch {
@@ -79,12 +120,15 @@ export function AdminAiSettingsPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings),
       });
-      if (!res.ok) throw new Error('save failed');
-      const data = (await res.json()) as { settings: AiSettings };
-      if (data.settings) setSettings(data.settings);
+      const data = await res.json();
+      if (!res.ok || !data.settings) throw new Error(data.message || '请检查配置');
+      setSettings(data.settings);
+      setSaved(data.settings);
+      setShowBasicKey(false);
+      setShowAdvancedKey(false);
       setStatus('保存成功');
-    } catch {
-      setStatus('保存失败');
+    } catch (err) {
+      setStatus(`保存失败：${err instanceof Error ? err.message : '请检查配置'}`);
     } finally {
       setSaving(false);
     }
@@ -93,13 +137,17 @@ export function AdminAiSettingsPanel() {
   if (!loaded) {
     return (
       <div className="space-y-4">
-        <div className="text-sm text-[#86909c]">加载中...</div>
+        <div className="text-sm text-[#86909c]">{status || '加载中...'}</div>
       </div>
     );
   }
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap gap-2 text-xs text-[#4e5969]">
+        新配对配置：<code className="break-all">{saved?.aiConfigVersion || '尚未切换'}</code>
+        {saved !== settings && <span className="text-amber-700">未保存</span>}
+      </div>
       {/* Basic AI */}
       <div className="rounded-xl border border-[#e5e6eb] bg-white p-5">
         <div className="mb-4 text-sm font-bold text-[#1d2129]">基础版 AI (Basic)</div>
@@ -161,6 +209,7 @@ export function AdminAiSettingsPanel() {
             />
           </label>
         </div>
+        <Probe key={`basic-${saved?.aiConfigVersion}`} level="BASIC" settings={settings} disabled={saving || saved !== settings || !saved?.aiConfigVersion} />
       </div>
 
       {/* Advanced AI */}
@@ -224,6 +273,7 @@ export function AdminAiSettingsPanel() {
             />
           </label>
         </div>
+        <Probe key={`advanced-${saved?.aiConfigVersion}`} level="ADVANCED" settings={settings} disabled={saving || saved !== settings || !saved?.aiConfigVersion} />
       </div>
 
       {/* System Prompts */}
@@ -292,8 +342,7 @@ export function AdminAiSettingsPanel() {
       </div>
 
       <div className="rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-xs leading-5 text-[#4e5969]">
-        保存后立即生效，无需重启服务。配置存储在数据库中，优先级高于 .env 文件。Basic 和 Advanced
-        使用独立的 Base URL、Model、API Key 和上下文条数。系统提示词为空时自动使用内置默认值。
+        本轮固定使用 DeepSeek 官方 deepseek-flash。模型参数、上下文和提示词在配对时锁定，密钥轮换即时生效。连通性测试不进入实验记录。
       </div>
     </div>
   );

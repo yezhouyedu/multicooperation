@@ -11,6 +11,7 @@ import {
   SessionStatus,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { aiProfile } from '../ai/flash';
 import { ExperimentAuditService } from '../recording/experiment-audit.service';
 import { ExperimentConditionAssignmentService } from '../experiment/experiment-condition-assignment.service';
 import {
@@ -57,6 +58,7 @@ const COOP_SUBTYPES: Record<string, string[]> = {
 };
 
 type ExperimentSnapshot = {
+  aiConfigVersion?: string;
   experimentMode: ExperimentMode;
   experimentCondition: ExperimentCondition | null;
   experimentRunId: string | null;
@@ -291,6 +293,12 @@ export class AuthService {
       ? await this.conditionAssignments.claimNextSlot(tx, config.activeExperimentRunId, sessionId, session.code)
       : null;
     const experimentSnapshot = this.buildExperimentSnapshot(config, conditionAssignment);
+    if (experimentSnapshot.aiEnabled) {
+      const ai = await tx.aiSettings.upsert({ where: { id: 'default' }, create: { id: 'default' }, update: {} });
+      const profile = aiProfile(ai);
+      await tx.aiProfile.upsert({ where: { id: profile.id }, create: profile, update: {} });
+      experimentSnapshot.aiConfigVersion = profile.id;
+    }
     const companies = await tx.company.findMany({ orderBy: { sortOrder: 'asc' } });
     const practiceCompanies = companies.filter((company) => company.usage === 'practice');
     const formalCompanies = companies.filter((company) => company.usage === 'formal');

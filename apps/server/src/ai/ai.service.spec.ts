@@ -52,9 +52,9 @@ describe('AiService practice policy', () => {
 });
 
 describe('AI request history', () => {
-  function setup(history: unknown[]) {
+  function setup(history: unknown[], level = 'BASIC') {
     const prisma = {
-      session: { findUnique: jest.fn().mockResolvedValue({ id: 's1', code: 'TEST', currentPhase: 'FORMAL', experimentSnapshot: { aiEnabled: true } }) },
+      session: { findUnique: jest.fn().mockResolvedValue({ id: 's1', code: 'TEST', runtimePhase: 'FORMAL_WORK', currentSegmentIndex: 3, currentPhase: 'FORMAL', experimentSnapshot: { aiEnabled: true, aiCondition: level } }) },
       pairing: { findFirst: jest.fn().mockResolvedValue({ participantAId: 'p1', participantBId: 'p2' }) },
       participantIntegrityState: { findMany: jest.fn().mockResolvedValue([]) },
       aiSettings: { findUnique: jest.fn().mockResolvedValue({ basicContextLimit: 2, advancedContextLimit: 2 }) },
@@ -62,10 +62,20 @@ describe('AI request history', () => {
     };
     const storage = { readSavedImage: jest.fn().mockResolvedValue('data:image/png;base64,aGVsbG8=') };
     const service = new AiService(new ConfigService(), prisma as never, {} as never, storage as never);
-    jest.spyOn(service as any, 'buildSystemPrompt').mockResolvedValue('system');
     return { prisma, storage, service };
   }
   const request = { sessionCode: 'TEST', participantId: 'p1', companyId: 'c1', phase: 'formal', segmentIndex: 3, message: 'follow up' };
+  it('never serves the new intervention to an unversioned session', async () => {
+    const { service, prisma } = setup([]);
+    prisma.aiSettings.findUnique.mockResolvedValue({ basicModel: 'deepseek-flash' });
+    await expect((service as any).resolveChatContext(request)).rejects.toThrow('旧实验不可切换模型');
+    expect(prisma.aiSettings.findUnique).toHaveBeenCalledWith({ where: { id: 'before-flash-20261215' } });
+  });
+  it('rejects incorrect work segments and basic images before sending', async () => {
+    const { service } = setup([]);
+    await expect((service as any).resolveChatContext({ ...request, segmentIndex: 1 })).rejects.toThrow('工作段');
+    await expect((service as any).resolveChatContext({ ...request, attachments: ['picture'] })).rejects.toThrow('图片');
+  });
   it('loads the latest company messages across work segments in chronological order', async () => {
     const { service, prisma } = setup([
       { messageRole: 'assistant', content: 'newest', attachments: [] },
@@ -95,12 +105,13 @@ describe('AI request history', () => {
   });
   it('restores already-sent saved images for advanced follow-up, never for basic', async () => {
     const attachment = { relativePath: 'saved.png', mimeType: 'image/png' };
-    const { service, storage } = setup([{ messageRole: 'user', content: 'read picture', attachments: [attachment] }]);
+    const { service, storage } = setup([{ messageRole: 'user', content: 'read picture', attachments: [attachment] }], 'ADVANCED');
     const result = await (service as any).resolveChatContext({ ...request, aiLevel: 'ADVANCED' });
     expect(storage.readSavedImage).toHaveBeenCalledWith(attachment, 'TEST', 'p1');
     expect(result.historyMessages[0].content).toEqual([{ type: 'text', text: 'read picture' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,aGVsbG8=' } }]);
-    storage.readSavedImage.mockClear();
-    await (service as any).resolveChatContext(request);
-    expect(storage.readSavedImage).not.toHaveBeenCalled();
+    const basic = setup([{ messageRole: 'user', content: 'read picture', attachments: [attachment] }]);
+    await (basic.service as any).resolveChatContext(request);
+    expect(basic.storage.readSavedImage).not.toHaveBeenCalled();
+    await expect(basic.service.chat({ ...request, phase: 'formal', aiLevel: 'ADVANCED' })).rejects.toThrow('档位');
   });
 });

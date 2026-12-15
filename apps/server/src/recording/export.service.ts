@@ -784,11 +784,24 @@ export class ExportService {
         segmentIndex: message.segmentIndex,
         aiLevel: message.aiLevel,
         modelVersion: message.modelVersion,
+        ...this.aiMeasurements(message),
         providerStatus: message.providerStatus,
         errorMessage: message.errorMessage,
         content: message.content,
         attachments: this.normalizeExportAttachments(message.attachments),
       }));
+  }
+
+  private aiMeasurements(message?: SessionExportRecord['aiMessages'][number]) {
+    const data = this.parseObject(message?.inference);
+    return {
+      provider: data.provider ?? null, aiConfigVersion: data.aiConfigVersion ?? null,
+      requestedModel: data.requestedModel ?? null, responseModel: data.responseModel ?? null,
+      thinkingEnabled: data.thinkingEnabled ?? null, reasoningEffort: data.reasoningEffort ?? null,
+      reasoningTokens: data.reasoningTokens ?? null, promptTokens: data.promptTokens ?? null,
+      completionTokens: data.completionTokens ?? null, firstContentLatencyMs: data.firstContentLatencyMs ?? null,
+      firstVisibleLatencyMs: message?.firstVisibleLatencyMs ?? null, renderLatencyMs: message?.renderLatencyMs ?? null,
+    };
   }
 
   private async copyParticipantAttachments(
@@ -1070,6 +1083,7 @@ export class ExportService {
         experimentCondition: session.experimentCondition,
         aiEnabled: this.snapshotValue(session, 'aiEnabled'),
         aiCondition: this.snapshotValue(session, 'aiCondition'),
+        aiConfigVersion: this.snapshotValue(session, 'aiConfigVersion'),
         upgradeCohort:
           session.upgradeCohort ?? this.snapshotValue(session, 'upgradeCohort'),
         sideDispatchMode:
@@ -2810,6 +2824,9 @@ export class ExportService {
         qualityFlags.add('main_activity_missing_after_ai_response');
       return {
         requestId,
+        ...this.aiMeasurements(assistant ?? user),
+        firstVisibleLatencyMs: user?.firstVisibleLatencyMs ?? null,
+        renderLatencyMs: user?.renderLatencyMs ?? null,
         contextType: user?.contextType ?? assistant?.contextType ?? null,
         companyId: user?.companyId ?? assistant?.companyId ?? null,
         taskAssignmentId:

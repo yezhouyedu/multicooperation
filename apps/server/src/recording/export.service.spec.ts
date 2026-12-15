@@ -2,6 +2,14 @@ import { ExperimentPhase, ParticipantRole } from '@prisma/client';
 import { ExportService } from './export.service';
 
 describe('ExportService integrity-adjusted timing', () => {
+  it('keeps unobserved legacy AI measurements null, not disabled or zero', () => {
+    const service = new ExportService({} as never, {} as never);
+    const legacy = (service as any).aiMeasurements({ modelVersion: 'legacy' });
+    expect(Object.values(legacy).every(value => value === null)).toBe(true);
+    expect((service as any).aiMeasurements({ inference: { thinkingEnabled: false, reasoningTokens: 0 } }))
+      .toMatchObject({ thinkingEnabled: false, reasoningTokens: 0, firstVisibleLatencyMs: null });
+  });
+
   it('exports each practice clock without using the team stage duration', () => {
     const service = new ExportService({} as never, {} as never);
     const session = {

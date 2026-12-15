@@ -22,6 +22,11 @@ type ChatBody = {
 export class AiController {
   constructor(private readonly aiService: AiService) {}
 
+  @Post('first-visible')
+  firstVisible(@Body() body: Parameters<AiService['firstVisible']>[0]) {
+    return this.aiService.firstVisible(body);
+  }
+
   @Get('history')
   history(
     @Query('sessionCode') sessionCode: string,

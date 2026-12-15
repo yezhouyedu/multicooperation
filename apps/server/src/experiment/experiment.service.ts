@@ -676,7 +676,10 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         ? await this.prisma.company.findUnique({ where: { id: 'company-p01-baseline' } })
         : null;
     const syncState = await this.getSyncState(session, assignedRole);
-    const aiSettings = await this.prisma.aiSettings.findUnique({ where: { id: 'default' } });
+    const aiVersion = (session.experimentSnapshot as { aiConfigVersion?: string } | null)?.aiConfigVersion;
+    const aiSettings = aiVersion
+      ? (await this.prisma.aiProfile.findUnique({ where: { id: aiVersion } }))?.settings as { basicDisplayName?: string; advancedDisplayName?: string } | null
+      : await this.prisma.aiSettings.findUnique({ where: { id: 'default' } });
     const practiceQuizItems = this.normalizeQuestionnaireItems(
       config.practiceQuizTemplate?.items ?? config.activeQuestionnaireTemplate?.items,
     );

@@ -302,6 +302,11 @@ export class AdminController {
     return this.adminService.getAiSettings();
   }
 
+  @Post('ai-settings/probe')
+  probeAi(@Body() body: { level: 'BASIC' | 'ADVANCED' }) {
+    return this.adminService.probeAi(body.level);
+  }
+
   @Post('ai-settings')
   saveAiSettings(@Body() body: {
     basicBaseUrl?: string;

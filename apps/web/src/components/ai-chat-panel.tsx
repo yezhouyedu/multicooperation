@@ -8,6 +8,7 @@ import remarkGfm from 'remark-gfm';
 
 type Message = {
   id: string;
+  streamId?: string;
   role: 'user' | 'assistant';
   text: string;
   attachments?: string[];
@@ -61,26 +62,12 @@ type StreamErrorChunk = {
 type StreamChunk = StreamStartChunk | StreamDeltaChunk | StreamDoneChunk | StreamErrorChunk;
 
 const serverBaseUrl = process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001';
-const streamingStatusLabels = ['正在理解材料', '正在组织答案', '正在生成结构'];
 
 function buildPreview(text: string) {
   return text.replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
-function ThinkingIndicator({ active }: { active: boolean }) {
-  const [labelIndex, setLabelIndex] = useState(0);
-
-  useEffect(() => {
-    if (!active) {
-      setLabelIndex(0);
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setLabelIndex((current) => (current + 1) % streamingStatusLabels.length);
-    }, 1400);
-    return () => window.clearInterval(timer);
-  }, [active]);
-
+function ThinkingIndicator() {
   return (
     <div className="flex items-center gap-2 text-sm text-[#667085]">
       <div className="flex items-center gap-1">
@@ -88,7 +75,7 @@ function ThinkingIndicator({ active }: { active: boolean }) {
         <span className="h-2 w-2 animate-bounce rounded-full bg-[#60a5fa] [animation-delay:-0.1s]" />
         <span className="h-2 w-2 animate-bounce rounded-full bg-[#60a5fa]" />
       </div>
-      <span className="animate-pulse">{streamingStatusLabels[labelIndex]}</span>
+      <span className="animate-pulse">正在等待回复</span>
     </div>
   );
 }
@@ -287,10 +274,11 @@ const AiMessageRow = memo(function AiMessageRow({
             </div>
           ) : null}
 
-          {showThinking ? <ThinkingIndicator active /> : null}
+          {showThinking ? <ThinkingIndicator /> : null}
           {message.text ? (
             <article
               data-ai-message-content-id={message.id}
+              data-ai-stream={message.streamId}
               className={`ai-message-copy-surface block min-w-0 cursor-text select-text [user-select:text] ${
                 isUserMessage ? '' : 'w-full max-w-none'
               }`}
@@ -377,6 +365,7 @@ export function AiChatPanel({
   const imageEnabled = aiLevel === 'ADVANCED';
   const isDisabled = Boolean(disabledReason);
   const abortRef = useRef<AbortController | null>(null);
+  const stickToBottom = useRef(true);
   const selectingTextRef = useRef(false);
   const selectedAiTextRef = useRef<{ messageId: string; text: string } | null>(null);
 
@@ -398,7 +387,7 @@ export function AiChatPanel({
 
   useEffect(() => {
     const messageList = messageListRef.current;
-    if (!messageList) return;
+    if (!messageList || !stickToBottom.current) return;
     if (selectingTextRef.current || window.getSelection()?.toString()) return;
     messageList.scrollTop = messageList.scrollHeight;
   }, [messages, sending, streamingMessageId]);
@@ -454,6 +443,8 @@ export function AiChatPanel({
   }, [streamingMessageId]);
 
   useEffect(() => {
+    let stale = false;
+    stickToBottom.current = true;
     async function loadHistory() {
       setLoading(true);
       setError('');
@@ -470,7 +461,7 @@ export function AiChatPanel({
         }
         const res = await fetch(`${serverBaseUrl}/ai/history?${params.toString()}`, { cache: 'no-store' });
         const data = (await res.json()) as { ok: boolean; messages: Message[] };
-        setMessages((data.messages ?? []).map((message) => ({ ...message, attachments: message.attachments?.map((url) => url.startsWith('/ai/attachment?') ? `${serverBaseUrl}${url}` : url) })));
+        if (!stale && !abortRef.current) setMessages((data.messages ?? []).map((message) => ({ ...message, attachments: message.attachments?.map((url) => url.startsWith('/ai/attachment?') ? `${serverBaseUrl}${url}` : url) })));
       } catch {
         setError('AI 历史记录加载失败');
       } finally {
@@ -479,6 +470,7 @@ export function AiChatPanel({
     }
 
     void loadHistory();
+    return () => { stale = true; };
   }, [sessionCode, participantId, contextType, companyId, phase, segmentIndex]);
 
   async function fileToDataUrl(file: File) {
@@ -506,12 +498,47 @@ export function AiChatPanel({
     setAttachments((prev) => [...prev, ...results].slice(0, 3));
   }
 
-  async function readStreamChunks(response: Response, assistantMessageId: string) {
+  async function readStreamChunks(response: Response, assistantMessageId: string, sent: number) {
     if (!response.body) throw new Error('流式响应为空');
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
-
+    let frame = 0;
+    let pending = '';
+    let first = true;
+    let requestId = '';
+    let completed = false;
+    const flush = () => {
+      frame = 0;
+      const text = pending;
+      pending = '';
+      if (text) setMessages(prev => prev.map(m => m.id === assistantMessageId ? { ...m, text: m.text + text } : m));
+    };
+    const measure = (received: number) => {
+      const list = messageListRef.current;
+      if (!list || !requestId || document.hidden) return;
+      // A stream can start with a Markdown delimiter, or React may still be
+      // committing a long answer. Never count a placeholder as visible text.
+      const sample = () => {
+        if (!list.isConnected || document.hidden) return;
+        const last = list.querySelector<HTMLElement>(`[data-ai-stream="${assistantMessageId}"]`);
+        if (!last?.textContent?.trim()) {
+          if (performance.now() - received < 5000) requestAnimationFrame(sample);
+          return;
+        }
+        const box = last.getBoundingClientRect();
+        const view = list.getBoundingClientRect();
+        if (!box.width || !box.height || box.top >= Math.min(innerHeight, view.bottom) || box.bottom <= Math.max(0, view.top)) return;
+        const now = performance.now();
+        void fetch(`${serverBaseUrl}/ai/first-visible`, {
+          method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requestId, sessionCode, participantId,
+            firstVisibleLatencyMs: Math.round(now - sent), renderLatencyMs: Math.round(now - received) }),
+        }).catch(() => undefined);
+      };
+      requestAnimationFrame(() => requestAnimationFrame(sample));
+    };
+    try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -523,13 +550,18 @@ export function AiChatPanel({
         const line = rawLine.trim();
         if (!line) continue;
         const chunk = JSON.parse(line) as StreamChunk;
-        if (chunk.type === 'delta') {
-          setMessages((prev) =>
-            prev.map((message) =>
-              message.id === assistantMessageId ? { ...message, text: `${message.text}${chunk.delta}` } : message,
-            ),
-          );
+        if (chunk.type === 'start') requestId = chunk.requestId;
+        else if (chunk.type === 'delta') {
+          pending += chunk.delta;
+          if (first && pending.trim()) {
+            first = false;
+            flush();
+            measure(performance.now());
+          } else if (!first && !frame) frame = requestAnimationFrame(flush);
         } else if (chunk.type === 'done') {
+          completed = true;
+          cancelAnimationFrame(frame);
+          pending = '';
           setMessages((prev) =>
             prev.map((message) =>
               message.id === assistantMessageId ? { ...message, id: chunk.messageId, text: chunk.reply } : message,
@@ -539,18 +571,20 @@ export function AiChatPanel({
           if (contextType === 'main') {
             window.dispatchEvent(new CustomEvent('timestamp-anchor', { detail: { anchorType: 'ai_response_end' } }));
           }
-        } else if (chunk.type === 'error') {
-          if (contextType === 'main') {
-            window.dispatchEvent(new CustomEvent('timestamp-anchor', { detail: { anchorType: 'ai_response_end' } }));
-          }
-          throw new Error(chunk.message);
-        }
+        } else if (chunk.type === 'error') throw new Error(chunk.message);
       }
+    }
+    if (!completed) throw new Error('响应流中断');
+    } finally {
+      cancelAnimationFrame(frame);
+      reader.releaseLock();
     }
   }
 
   async function submitMessage(nextText?: string, nextAttachments?: string[]) {
-    if (isDisabled) return;
+    if (isDisabled || abortRef.current) return;
+    const sent = performance.now();
+    stickToBottom.current = true;
     const trimmed = (nextText ?? input).trim();
     const draftAttachments = nextAttachments ?? attachments;
     if (!trimmed && draftAttachments.length === 0) return;
@@ -564,7 +598,7 @@ export function AiChatPanel({
     };
     const assistantMessageId = `assistant-stream-${Date.now()}`;
 
-    setMessages((prev) => [...prev, userMessage, { id: assistantMessageId, role: 'assistant', text: '' }]);
+    setMessages((prev) => [...prev, userMessage, { id: assistantMessageId, streamId: assistantMessageId, role: 'assistant', text: '' }]);
     setInput('');
     setAttachments([]);
     setSending(true);
@@ -599,21 +633,22 @@ export function AiChatPanel({
         }),
       });
 
-      await readStreamChunks(response, assistantMessageId);
+      await readStreamChunks(response, assistantMessageId, sent);
       window.dispatchEvent(
         new CustomEvent('practice-tutorial-event', {
           detail: { type: contextType === 'side' ? 'sidetask_ai' : 'ai_message' },
         }),
       );
     } catch (err) {
-      const message = err instanceof Error && err.message ? err.message : 'AI 请求失败';
-      setError(`AI 生成失败，请稍后重试或点击重新生成。${message ? `（${message}）` : ''}`);
+      if (contextType === 'main') window.dispatchEvent(new CustomEvent('timestamp-anchor', { detail: { anchorType: 'ai_response_end' } }));
+      const message = controller.signal.aborted ? '已停止生成' : err instanceof Error && err.message ? err.message : 'AI 请求失败';
+      setError(message);
       setMessages((prev) =>
         prev.map((item) =>
           item.id === assistantMessageId
             ? {
                 ...item,
-                text: '## AI生成失败\n- 本次回复未成功生成\n- 可以点击“重新生成”或下方“重试”再试一次',
+                text: `${item.text}\n\n**${controller.signal.aborted ? '已停止生成' : '本次回复未完整生成'}**`,
               }
             : item,
         ),
@@ -693,6 +728,10 @@ export function AiChatPanel({
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <div
         ref={messageListRef}
+        onScroll={event => {
+          const list = event.currentTarget;
+          stickToBottom.current = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+        }}
         className="no-scrollbar flex-1 overflow-y-auto bg-[radial-gradient(circle_at_top,_rgba(30,128,255,0.08),_transparent_34%),linear-gradient(180deg,#f8fafc_0%,#f2f4f7_100%)] p-5"
       >
         {loading ? <div className="text-sm text-[#86909c]">AI 历史记录加载中...</div> : null}

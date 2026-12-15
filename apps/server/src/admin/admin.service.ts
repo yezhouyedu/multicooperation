@@ -3,6 +3,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
+import { aiProfile, askFlash, flashModel, inference, legacySettings, validateFlash } from '../ai/flash';
+import { withProviderDeadline } from '../ai/provider-request';
 import {
   CASE_LIBRARY_ROOT,
   FORMAL_CASE_LIBRARY_ROOT,
@@ -1547,6 +1549,10 @@ export class AdminService {
     return {
       ok: true,
       settings: {
+        aiConfigVersion: settings.basicModel === flashModel && settings.advancedModel === flashModel ? aiProfile(settings).id : null,
+        basicThinking: false,
+        advancedThinking: true,
+        advancedReasoningEffort: 'high',
         basicBaseUrl: settings.basicBaseUrl,
         basicModel: settings.basicModel,
         basicApiKey: settings.basicApiKey ? '••••' + settings.basicApiKey.slice(-4) : '',
@@ -1577,7 +1583,6 @@ export class AdminService {
     systemPromptMain?: string;
     systemPromptSide?: string;
   }) {
-    const existing = await this.prisma.aiSettings.findUnique({ where: { id: 'default' } });
     const data: Record<string, unknown> = {};
     if (input.basicBaseUrl !== undefined) data.basicBaseUrl = input.basicBaseUrl;
     if (input.basicModel !== undefined) data.basicModel = input.basicModel;
@@ -1589,22 +1594,55 @@ export class AdminService {
     if (input.advancedDisplayName !== undefined) data.advancedDisplayName = input.advancedDisplayName.trim() || 'aiseek pro';
 
     // API Key: only update if provided and not the masked placeholder
-    if (input.basicApiKey !== undefined && !input.basicApiKey.startsWith('••••')) {
-      data.basicApiKey = input.basicApiKey;
-    }
-    if (input.advancedApiKey !== undefined && !input.advancedApiKey.startsWith('••••')) {
-      data.advancedApiKey = input.advancedApiKey;
+    for (const field of ['basicApiKey', 'advancedApiKey'] as const) {
+      const key = input[field]?.trim();
+      if (!key || key.startsWith('••••')) continue;
+      if (key.length < 8 || /\s/.test(key)) throw new BadRequestException('密钥格式错误');
+      data[field] = key;
     }
 
     // System prompts: save as-is
     if (input.systemPromptMain !== undefined) data.systemPromptMain = input.systemPromptMain;
     if (input.systemPromptSide !== undefined) data.systemPromptSide = input.systemPromptSide;
 
-    const settings = existing
-      ? await this.prisma.aiSettings.update({ where: { id: 'default' }, data })
-      : await this.prisma.aiSettings.create({ data: { id: 'default', ...data } });
+    await this.prisma.$transaction(async tx => {
+      const existing = await tx.aiSettings.findUnique({ where: { id: 'default' } });
+      const settings = existing
+        ? await tx.aiSettings.update({ where: { id: 'default' }, data })
+        : await tx.aiSettings.create({ data: { id: 'default', ...data } });
+      validateFlash(settings);
+      if (existing && (existing.basicModel !== settings.basicModel || existing.advancedModel !== settings.advancedModel ||
+          existing.basicBaseUrl !== settings.basicBaseUrl || existing.advancedBaseUrl !== settings.advancedBaseUrl)) {
+        if (!data.basicApiKey || !data.advancedApiKey) throw new BadRequestException('切换供应商需重新填写两档密钥');
+        if (existing.basicModel !== flashModel || existing.advancedModel !== flashModel) {
+          await tx.aiSettings.upsert({ where: { id: legacySettings }, create: { ...existing, id: legacySettings }, update: {} });
+        }
+      }
+      if (!settings.basicApiKey || !settings.advancedApiKey) throw new BadRequestException('请配置两档密钥');
+    });
+    return this.getAiSettings();
+  }
 
-    return { ok: true, settings };
+  private probing = new Set<AiLevel>();
+
+  async probeAi(level: AiLevel) {
+    if (level !== 'BASIC' && level !== 'ADVANCED') throw new BadRequestException('无效档位');
+    if (this.probing.has(level)) throw new BadRequestException('该档位正在测试');
+    this.probing.add(level);
+    try {
+      const settings = await this.prisma.aiSettings.findUniqueOrThrow({ where: { id: 'default' } });
+      const metadata = inference(level, aiProfile(settings).id);
+      const startedAt = Date.now();
+      await withProviderDeadline(undefined, 60000, signal => askFlash({
+        key: level === 'BASIC' ? settings.basicApiKey : settings.advancedApiKey,
+        level, metadata, signal, startedAt, stream: true, probe: true, onText: () => undefined,
+        messages: [{ role: 'user', content: '只回复数字：12 加 19 等于多少？' }],
+      }));
+      return { ...metadata, totalMs: Date.now() - startedAt };
+    } catch (error) {
+      if (error instanceof BadRequestException) throw error;
+      throw new BadRequestException('连接失败或超时，请检查已保存的配置');
+    } finally { this.probing.delete(level); }
   }
 
   private async ensureDefaultTemplate(): Promise<QuestionnaireTemplate> {

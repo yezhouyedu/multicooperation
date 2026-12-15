@@ -380,11 +380,11 @@ model QuestionnaireDraft {
 model AiSettings {
   id                   String   @id @default("default")
   basicBaseUrl         String   @default("https://api.deepseek.com")
-  basicModel           String   @default("deepseek-chat")
+  basicModel           String   @default("deepseek-flash")
   basicApiKey          String   @default("")
   basicContextLimit    Int      @default(20)
   advancedBaseUrl      String   @default("https://api.deepseek.com")
-  advancedModel        String   @default("deepseek-chat")
+  advancedModel        String   @default("deepseek-flash")
   advancedApiKey       String   @default("")
   advancedContextLimit Int      @default(20)
   basicDisplayName     String   @default("aiseek")
@@ -393,6 +393,12 @@ model AiSettings {
   systemPromptSide     String   @default("")
   createdAt            DateTime @default(now())
   updatedAt            DateTime @updatedAt
+}
+
+model AiProfile {
+  id        String   @id
+  settings  Json
+  createdAt DateTime @default(now())
 }
 
 model AiMessageLog {
@@ -407,6 +413,9 @@ model AiMessageLog {
   segmentIndex       Int?
   aiLevel            AiLevel
   modelVersion       String?
+  inference          Json?
+  firstVisibleLatencyMs Int?
+  renderLatencyMs    Int?
   imageUploadEnabled Boolean          @default(false)
   messageRole        String
   requestId          String
@@ -420,6 +429,7 @@ model AiMessageLog {
   session            Session          @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@index([sessionId, contextType, phase, segmentIndex])
+  @@index([requestId, participantId, messageRole])
   @@index([taskAssignmentId])
   @@index([sideTaskPlanId])
   @@index([requestId])
