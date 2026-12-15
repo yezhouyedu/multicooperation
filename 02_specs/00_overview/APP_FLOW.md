@@ -1,5 +1,7 @@
 ﻿# APP_FLOW.md
 
+> 2026-12-15：配对时为启用 AI 的新局冻结 `aiConfigVersion`。任务1/2 共用 `deepseek-flash`，按条件快照选择 BASIC 关闭思考、ADVANCED 开启 high 并允许图片。旧局不切换；不改变测试轮、工作段、问卷或计时。详见[验收报告](../06_resilience/DEEPSEEK_20261215.md)。
+
 > 2026-10-22界面定稿：测试轮总览逐字使用研究者《测试轮指导语.txt》，仅排版，不按A/B或Admin分钟数拼接；固定源见`apps/web/src/content/practice-instructions.ts`，逐字检查见`scripts/verify-practice-instructions.cjs`。退出入口仅在正式任务1主工作台顶部状态栏、网络状态左侧显示，任务2展开后隐藏、返回主界面后恢复；原二次确认与实验规则不变。
 >
 > 2026-10-10最终定稿：测试轮A/B各自默认5分钟、Admin分别可调、创建Session时快照；各自完成教学后启动个人倒计时，到点自动提交；无提前提交、无A/B材料交互、无B反馈。正式要求/报酬告知始终确认，监测和全屏说明按该Session实际配置显示。完整定稿见 `../03_execution/1002反馈与测试轮最终方案.md`，数据阅读见《数据库文件夹手册》2026-10-10节。

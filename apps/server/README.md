@@ -107,6 +107,8 @@ corepack pnpm --filter server build
 - `GET /admin/experiment-config`
 - `POST /admin/experiment-config`
 - `GET/POST /admin/ai-settings`
+- `POST /admin/ai-settings/probe`：鉴权后按已保存档位发出一次计费测试，不写入实验数据
+- `POST /ai/first-visible`：按会话、被试、请求标识仅首次写入浏览器时间
 - `GET/POST /admin/experiment-runs`
 - `POST /admin/experiment-runs/:id/activate`
 - `POST /admin/experiment-runs/:id/close`
@@ -126,8 +128,8 @@ corepack pnpm --filter server build
 
 说明：
 
-- 当前 AI 配置优先可从数据库 `AiSettings` 读取
-- 数据库为空时再回退 `.env`
+- 新配对使用 `AiSettings.default` + 非密钥 `AiProfile` 版本，`src/ai/flash.ts` 显式传递思考参数；缺密钥报错，不回退到其他供应商或模拟回答。
+- 切换前已配对的无版本旧局使用 `AiSettings.before-flash-20261215`；上面的 `OPENAI_*` 只供旧路径兼容。详见[验收说明](../../02_specs/06_resilience/DEEPSEEK_20261215.md)。
 - 本地未配置 `STORAGE_ROOT` 时使用项目 storage；生产固定使用 `STORAGE_ROOT=/app/storage`，由 Docker volume `multi-cooperation_server_storage` 持久化材料运行时副本、AI 图片附件和导出包
 
 ## 8. 当前协作约定

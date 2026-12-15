@@ -1,5 +1,7 @@
 # apps/web
 
+2026-12-15：正式 AI 首段立即显示、后续逐帧合并，单独回传首显；Admin → AI 参数提供新配对配置版本和两档已保存配置计费探测。BASIC 关闭思考；ADVANCED 开启 high，图片规则不变。见[面板规格](../../02_specs/01_frontend/AI_PANEL_SPEC.md)。
+
 这是 `multi cooperation` 项目的前端应用，负责参与者实验主流程、测试题与同步准备页、A/B 工作台、工作段回顾/最终问卷、支付确认和 admin 后台界面。
 
 ## 1. 技术基线
