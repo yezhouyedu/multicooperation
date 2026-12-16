@@ -23,6 +23,7 @@ async function request(route, body, label = route.replace(/session\/[^/]+/g, 'se
   guard();
   const headers = { 'Content-Type': 'application/json', ...(admin ? { Authorization: `Bearer ${token}` } : {}), ...(body === undefined || route.endsWith('/draft') || route.endsWith('/heartbeat') || route.endsWith('/exposure') ? {} : { 'Idempotency-Key': randomUUID() }) };
   const attempts = label === 'admin:create-run' ? 1 : 3;
+  if (body?.participantId) headers['X-Participant-Id'] = body.participantId;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     guard(); const started = Date.now();
     const controller = new AbortController(); controllers.add(controller); const timer = setTimeout(() => controller.abort(), timeout);
@@ -85,7 +86,7 @@ async function save(actor, section = 'main') {
   const payload = section === 'feedback' ? { q1: actor.index % 2 ? '是' : '否', q2: '是', q3: '比较有帮助', q4: '不确定', q5: '证据来源更清楚' } : actor.role === 'A' ? {
     metrics: { indicator: '材料中的经营指标', content: '120' }, materialClues: Array.from({ length: 6 }, (_, i) => ({ materialName: `材料${i + 1}`, opportunityStatus: 'HAS', opportunityEvidence: value.slice(0, 30), riskStatus: 'HAS', riskEvidence: '存在需要核对的不确定信息' })), noteTypes: ['核验建议'], handoffMemo: value.slice(0, 150),
   } : { opportunities: [{ text: value.slice(0, 55), source: '自有材料' }, { text: '测试：业务规模存在增长线索', source: '自有材料' }], risks: [{ text: '测试：核对后再判断', source: '自有材料' }, { text: '测试：材料信息存在不确定性', source: '自有材料' }], overallAssessment: value.slice(0, 150), finalDecision: '不投资', confidence: 4, noObviousOpportunity: false, noObviousRisk: false, ordinaryOpportunityCount: 2, ordinaryRiskCount: 2 };
-  const result = await request(`/experiment/session/${actor.sessionCode}/tasks/${task.id}/draft`, { role: actor.role, section, payload, expectedRevision: actor.revisions.get(key), mutationId: randomUUID() }, 'draft:save');
+  const result = await request(`/experiment/session/${actor.sessionCode}/tasks/${task.id}/draft`, { participantId: actor.participantId, role: actor.role, section, payload, expectedRevision: actor.revisions.get(key), mutationId: randomUUID() }, 'draft:save');
   actor.revisions.set(key, result.revision); stats.draftSaves++;
   actor.lastDraft = { taskId: task.id, section, payload, revision: result.revision };
 }
@@ -174,8 +175,8 @@ async function act(actor) {
       if (actor.role === 'B' && runtime.bCanSubmit && runtime.segmentRemainingSeconds > 15 && runtime.currentTask && !actor.completedTasks.has(runtime.currentTask.id)) {
         const taskId = runtime.currentTask.id;
         if (actor.index % 3 !== 0) {
-          await request(prefix + `/tasks/${taskId}/view-a-info`, {}, 'b:view-a-info');
-          await request(prefix + `/tasks/${taskId}/view-a-materials`, {}, 'b:view-a-materials');
+          await request(prefix + `/tasks/${taskId}/view-a-info`, { participantId: actor.participantId }, 'b:view-a-info');
+          await request(prefix + `/tasks/${taskId}/view-a-materials`, { participantId: actor.participantId }, 'b:view-a-materials');
           const exposureId = randomUUID(); const context = { taskAssignmentId: taskId, companyId: runtime.currentTask.company.id };
           await timestamp(actor, 'b_a_original_material_view_started', { exposureId }, context);
           await refresh(actor); await materials(actor); await sleep(6000 + actor.index % 3 * 1000);
@@ -185,7 +186,7 @@ async function act(actor) {
         await sleep(5000 + actor.index % 3 * 1000);
         await progress(actor, 'b_feedback_submitted', { taskId, companyName: runtime.currentTask.company?.name, companyNo: runtime.currentTask.sortOrder, ...actor.lastDraft.payload });
         if (actor.index % 2) { await progress(actor, 'b_feedback_to_a', { taskId, companyName: runtime.currentTask.company?.name, companyNo: runtime.currentTask.sortOrder, helpfulness: '比较有帮助', missingContent: '不确定', improvement: '证据来源更清楚', appreciative: true }); stats.feedbacks++; }
-        await request(prefix + `/tasks/${taskId}/b-complete`, {}, 'b:complete'); actor.completedTasks.add(taskId); await refresh(actor);
+        await request(prefix + `/tasks/${taskId}/b-complete`, { participantId: actor.participantId }, 'b:complete'); actor.completedTasks.add(taskId); await refresh(actor);
       }
       if (mode === 'pilot' && Date.now() - actor.firstFormalAt > 360000) { actor.done = true; }
     } else if (runtime.phase === 'formal_break' || runtime.phase === 'end') {

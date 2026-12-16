@@ -124,9 +124,9 @@ export default function ExperimentEndPage() {
             {!paymentConfirmed ? (
               <>
                 <div className="mb-2 text-xs font-medium tracking-widest text-[#86909c]">支付确认</div>
-                <div className="mb-3 text-xl font-semibold text-[#1d2129]">确认报酬接收手机号</div>
+                <div className="mb-3 text-xl font-semibold text-[#1d2129]">确认报名手机号</div>
                 <div className="mb-5 text-sm leading-relaxed text-[#86909c]">
-                  实验报酬将通过支付宝发放，请确认报名时绑定的手机号是否正确。你的个人信息会被严格保密。
+                  实验报酬将发放至你在报名问卷中登记的支付宝收款账号。请确认以下报名手机号是否正确。你的个人信息会被严格保密。
                 </div>
                 <div className="mb-6 rounded-lg border border-[#e5e6eb] bg-[#f7f8fa] px-5 py-4 font-mono text-lg font-semibold text-[#1d2129]">
                   {runtime?.maskedPhone ?? '手机号信息不可用，请联系实验人员'}

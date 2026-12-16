@@ -38,7 +38,8 @@
 - `aCompanyRemainingSeconds`
 - `aInfoUnlockedAt`
 - `bOpenedAInfoAt`
-- `bCanSubmitAt`：B 被分配当前公司后满 5 分钟的开放时刻；B 查看 A 信息、解锁 A 原始材料和提交都以此作为门槛之一
+- `bAssignedAt` 起只累计正式 WORK；`bReviewCompletedAt` 满 300 秒，`bCanSubmitAt` 为该时点与 A 提交较晚者，任一未达为空；点击不强制。历史原值与复算分列。
+- 新增指导语、表单、计时、人工评分版本与 `sideCorrectPoints=0.5`；A.3 选择和实际填写分开，B 来源解释与综合判断长度标志、AI 双档推理和等待指标见[手册](../04_pre_deploy/数据库文件夹手册.md)。财务填空不入研究变量。
 - `bViewedAMaterialsAt`：B 首次点击解锁 A 原始材料的时间
 - `bAOriginalMaterialsVisibleMs`：B 在该公司中让 A 原始材料标签保持网页前台可见且获焦的累计毫秒数；不是眼动或实际阅读时长
 - `feedbackSendContext`：B 确认发送反馈时，B 来源任务/公司与 A 当时活动任务/公司的服务端快照
@@ -85,7 +86,7 @@
 - A 打开公司
 - A 保存草稿
 - A 到达 `5` 分钟自动保存
-- A 信息解锁给 B
+- A 侧信息就绪与 B 侧满足双条件分开
 - B 首次看到公司
 - B 首次打开 A 信息区
 - B 保存草稿
@@ -145,7 +146,7 @@
 - 主线有效时长
 - 副线停留时长
 - 主副线切换次数
-- A 信息解锁后到 B 首次打开 A 信息区的延迟（若仍记录）
+- 从双条件满足至首次查看结果、解锁材料、提交的有效工作延迟分别读 `bInfoDelayFromGateMs/bMaterialsDelayFromGateMs/bSubmitDelayFromGateMs`
 - B 从打开 A 信息区到提交的延迟（若仍记录）
 - 不同工作段下主线/副线/AI 使用差异
 - `basic` 与 `advanced` AI 条件下的行为差异

@@ -60,6 +60,8 @@ export default function WorkspaceBPage() {
     runtime,
     loading,
     countdownLabel,
+    taskCountdown,
+    taskCountdownLabel,
     refresh,
     lastEvent,
     connectionStatus,
@@ -68,7 +70,7 @@ export default function WorkspaceBPage() {
   const currentTaskId = runtime?.currentTask?.id;
   const { draft: diligenceDraftPayload, refresh: refreshDiligenceDraft } = useTaskDraft(
     bootstrap?.sessionCode,
-    runtime?.phase === 'formal_work' && runtime.aInfoUnlocked ? currentTaskId : undefined,
+    runtime?.phase === 'formal_work' && runtime.aInfoUnlocked && runtime.bHasViewedAInfo ? currentTaskId : undefined,
     'A',
     'main',
   );
@@ -117,10 +119,11 @@ export default function WorkspaceBPage() {
 
   async function openDiligenceInfo() {
     if (!bootstrap || !runtime?.currentTask || !runtime.aInfoUnlocked) return;
-    await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/view-a-info`, {
+    const res = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/view-a-info`, {
       method: 'POST',
-      headers: idempotencyHeaders(`view-a-info:${bootstrap.sessionCode}:${runtime.currentTask.id}`),
+      headers: idempotencyHeaders(`view-a-info:${bootstrap.sessionCode}:${runtime.currentTask.id}`, { 'X-Participant-Id': bootstrap.participantId }),
     });
+    if (!res.ok) return void refresh();
     setActiveSidebarKey('diligence-info');
     await refreshDiligenceDraft();
     await refresh();
@@ -130,7 +133,7 @@ export default function WorkspaceBPage() {
     if (!bootstrap || !runtime?.currentTask || !runtime.aInfoUnlocked) return;
     await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/view-a-materials`, {
       method: 'POST',
-      headers: idempotencyHeaders(`view-a-materials:${bootstrap.sessionCode}:${runtime.currentTask.id}`),
+      headers: idempotencyHeaders(`view-a-materials:${bootstrap.sessionCode}:${runtime.currentTask.id}`, { 'X-Participant-Id': bootstrap.participantId }),
     });
     await refresh();
   }
@@ -207,11 +210,12 @@ export default function WorkspaceBPage() {
     enabled: runtime?.phase === 'formal_work',
   });
   const isPractice = runtime?.phase === 'practice';
-  const bReviewGateMessage = isPractice ? '测试轮不显示本信息' : 'A的任务结果尚未同步，请稍后';
+  const bReviewGateMessage = isPractice ? '测试轮不显示本信息'
+    : taskCountdown ? `本公司还需工作 ${taskCountdownLabel}` : '等待 A 提交任务结果';
 
   const diligenceTabContent = !runtime?.aInfoUnlocked ? (
     <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-dashed border-[#c9cdd4] bg-gray-50 p-6 text-center text-sm text-[#86909c]">
-      <div>{isPractice ? '测试轮不显示本信息' : '请稍后，A的任务结果尚未同步'}</div>
+      <div>{bReviewGateMessage}</div>
     </div>
   ) : !runtime.bHasViewedAInfo ? (
     <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-[#bfd8ff] bg-[#f7fbff] p-6 text-center text-sm text-[#4e5969]">
@@ -262,7 +266,7 @@ export default function WorkspaceBPage() {
       </div>
       <div className="rounded-lg border border-[#e5e6eb] bg-gray-50 p-3">
         <div className="mb-2 font-medium text-[#1d2129]">交接备注</div>
-        <div>备注类型：{diligenceDraft.noteTypes.length > 0 ? diligenceDraft.noteTypes.join('、') : '未选择'}</div>
+        {diligenceDraft.noteTypes.length > 0 && <div>备注类型：{diligenceDraft.noteTypes.join('、')}</div>}
         <div className="mt-1 whitespace-pre-wrap">{diligenceDraft.handoffMemo || '暂无交接备注'}</div>
       </div>
     </div>

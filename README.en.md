@@ -2,6 +2,8 @@
 
 > English | [中文](README.md)
 
+2026-12-16: Formal B access requires both A's submission and 300 seconds of work segments per company. Viewing is optional. Correct Task 2 answers are worth 0.5 points under the manual scoring rules. Optional finance intake (off by default) precedes matching; its records are separate from research exports. See [study rules](02_specs/03_execution/1213研究逻辑与验收.md) and [export fields](02_specs/04_pre_deploy/数据库文件夹手册.md).
+
 Multi Cooperation is a full-stack A/B collaboration experiment platform for studying how AI capability, Task 2 reminder frequency, and cooperation narratives affect human-AI teamwork.
 
 ## Current experiment

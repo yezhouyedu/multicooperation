@@ -20,10 +20,12 @@ import {
   SegmentType,
   Session,
   SessionStatus,
+  SessionSegmentState,
   TaskAssignment,
 } from '@prisma/client';
 import { Observable, Subject, Subscription } from 'rxjs';
 import { checkDraftVersion, readDraftVersions } from './draft-version';
+import { bReview, reviewVersion, reviewWindowMs } from './b-review';
 import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { buildMaterialPublicUrl, normalizeMaterials } from '../admin/materials';
@@ -85,6 +87,7 @@ type SessionStreamEnvelope = MessageEvent & {
 };
 
 type RuntimeSession = Session & {
+  segmentStates?: SessionSegmentState[];
   pairings: (Pairing & {
     participantA: Participant | null;
     participantB: Participant | null;
@@ -175,7 +178,6 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
   private integritySweepTimer?: NodeJS.Timeout;
   private nextSessionEventId = 1;
   private readonly streamInstanceId = randomUUID();
-  private readonly bCompanyReviewWindowMs = 5 * 60 * 1000;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -623,27 +625,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         currentSegmentType: session.currentSegmentType,
         createdAt: session.createdAt,
       },
-      pairing: pairing
-        ? {
-            id: pairing.id,
-            participantA: pairing.participantA
-              ? {
-                  id: pairing.participantA.id,
-                  nickname: pairing.participantA.nickname,
-                  role: pairing.participantA.role,
-                  phone: pairing.participantA.phone,
-                }
-              : null,
-            participantB: pairing.participantB
-              ? {
-                  id: pairing.participantB.id,
-                  nickname: pairing.participantB.nickname,
-                  role: pairing.participantB.role,
-                  phone: pairing.participantB.phone,
-                }
-              : null,
-          }
-        : null,
+      pairing: pairing ? { matched: Boolean(pairing.participantBId) } : null,
     };
   }
 
@@ -654,6 +636,9 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     const pairing = session.pairings[0];
     if (!pairing) throw new BadRequestException('Session pairing record is missing');
 
+    if (!participantId || ![pairing.participantAId, pairing.participantBId].includes(participantId)) {
+      throw new BadRequestException('参与者与当前场次不符');
+    }
     const assignedRole = this.resolveParticipantRole(pairing, participantId);
     const currentParticipant = assignedRole === ParticipantRole.A ? pairing.participantA : pairing.participantB;
 
@@ -723,7 +708,9 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     const questionnaireSubmitted = participantId
       ? this.hasSubmittedQuestionnaire(session, participantId, activeQuestionnaire?.segmentIndex ?? session.currentSegmentIndex)
       : false;
-    const bAccessReady = !isPracticePhase && this.isBAccessReady(roleTask);
+    const review = assignedRole === ParticipantRole.B && roleTask && !isPracticePhase
+      ? bReview(roleTask, session.segmentStates ?? []) : null;
+    const bAccessReady = assignedRole === ParticipantRole.B && this.isBAccessReady(session, roleTask);
     const onlineIntegrity = this.onlineIntegrityConfig(session.experimentSnapshot);
     if (participantId && onlineIntegrity.enabled && session.runtimePhase === RuntimePhase.FORMAL_WORK) {
       await this.ensureIntegrityState(session.id, participantId, assignedRole, new Date());
@@ -749,12 +736,16 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
             id: roleTask.id,
             sortOrder: roleTask.sortOrder,
             sequenceIndex: roleTask.sequenceIndex,
-            company: currentCompany ? this.serializeCompany(currentCompany, assignedRole, fallbackCompany) : null,
+            company: currentCompany ? this.serializeCompany(currentCompany, assignedRole, fallbackCompany,
+              bAccessReady && !!roleTask.bViewedAMaterialsAt) : null,
             aSubmittedAt: roleTask.aSubmittedAt,
             aUnlockedForBAt: roleTask.aUnlockedForBAt,
             bViewedAInfoAt: roleTask.bViewedAInfoAt,
             bViewedAMaterialsAt: roleTask.bViewedAMaterialsAt,
             bCanSubmitAt: roleTask.bCanSubmitAt,
+            bAssignedAt: roleTask.bAssignedAt,
+            bReviewCompletedAt: roleTask.bReviewCompletedAt,
+            bReviewRemainingSeconds: review?.bReviewRemainingSeconds ?? null,
             bCompletedAt: roleTask.bCompletedAt,
             aAiLevelAtWindow: roleTask.aAiLevelAtWindow,
             bPreAAiLevel: roleTask.bPreAAiLevel,
@@ -763,7 +754,8 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
           }
         : null,
       taskRemainingSeconds:
-        assignedRole === ParticipantRole.A && roleTask ? this.getRemainingSeconds(roleTask.aDeadlineAt) : null,
+        assignedRole === ParticipantRole.A && roleTask ? this.getRemainingSeconds(roleTask.aDeadlineAt)
+          : session.runtimePhase === RuntimePhase.FORMAL_WORK ? review?.bReviewRemainingSeconds ?? null : null,
       aInfoUnlocked: assignedRole === ParticipantRole.B ? bAccessReady : Boolean(roleTask?.aUnlockedForBAt),
       bHasViewedAInfo: Boolean(roleTask?.bViewedAInfoAt),
       bHasViewedAMaterials: Boolean(roleTask?.bViewedAMaterialsAt),
@@ -852,11 +844,14 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     const task = taskId
       ? await this.prisma.taskAssignment.findFirst({
           where: { id: taskId, sessionId: session.id },
-          select: { id: true, companyId: true, phase: true, bSequenceIndex: true },
         })
       : null;
 
     let persistedPayload = input.payload ?? null;
+    if (input.stage === 'b_feedback_to_a' || input.stage === 'b_feedback_submitted') {
+      if (input.role !== ParticipantRole.B || !task) throw new BadRequestException('反馈来源无效');
+      this.assertBAccessReady(session, task, '反馈');
+    }
     if (input.stage === 'b_feedback_to_a') {
       if (task?.phase === ExperimentPhase.PRACTICE || session.runtimePhase === RuntimePhase.PRACTICE) {
         throw new BadRequestException('测试轮不提供反馈环节');
@@ -909,9 +904,9 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     const eventPayload = {
       id: progress.id,
       stage: progress.stage,
-      payload: progress.payload,
+      payload: ['a_form_saved', 'b_workspace_saved', 'b_feedback_saved', 'b_feedback_submitted'].includes(input.stage)
+        ? { taskId } : progress.payload,
       createdAt: progress.createdAt,
-      participantId: participant.id,
       role: input.role,
     };
     this.emitSessionEvent(input.sessionCode, {
@@ -929,7 +924,6 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         id: progress.id,
         stage: progress.stage,
         sessionId: progress.sessionId,
-        participantId: progress.participantId,
         createdAt: progress.createdAt,
       },
     };
@@ -1308,12 +1302,27 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       where: { id: taskId, sessionId: session.id },
     });
     if (!task) throw new NotFoundException('Task not found');
+    const pairing = await this.prisma.pairing.findFirst({ where: { sessionId: session.id } });
+    if (!selector.participantId || ![ParticipantRole.A, ParticipantRole.B].includes(selector.role)
+      || (selector.section === 'feedback' && selector.role !== ParticipantRole.B)) throw new BadRequestException('草稿请求无效');
     if (task.phase === ExperimentPhase.PRACTICE) {
-      const pairing = await this.prisma.pairing.findFirst({ where: { sessionId: session.id } });
       const owner = selector.role === ParticipantRole.A ? pairing?.participantAId : pairing?.participantBId;
       if (!owner || selector.participantId !== owner || selector.section === 'feedback') {
         throw new BadRequestException('测试轮仅可读取自己的任务表，不提供角色交互或反馈');
       }
+    } else if (selector.participantId === pairing?.participantBId) {
+      if (selector.role === ParticipantRole.A || selector.section === 'feedback') this.assertBAccessReady(session, task, '读取');
+      if (selector.role === ParticipantRole.A) {
+        if (!task.bViewedAInfoAt) throw new BadRequestException('请先查看 A 的任务结果');
+        const data = (task.aDraft ?? {}) as Record<string, unknown>;
+        return { ok: true, taskId, shared: true, payload: {
+          materialClues: data.materialClues, noteTypes: data.noteTypes,
+          handoffMemo: data.handoffMemoChoice === '本次不填写' ? '' : data.handoffMemo,
+          handoffMemoChoice: data.handoffMemoChoice,
+        } };
+      }
+    } else if (selector.participantId !== pairing?.participantAId || selector.role !== ParticipantRole.A) {
+      throw new BadRequestException('无权读取该任务表');
     }
 
     return {
@@ -1413,6 +1422,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     taskId: string,
     body: {
       role: ParticipantRole;
+      participantId?: string;
       section?: 'main' | 'feedback';
       payload: Prisma.InputJsonValue;
       expectedRevision?: number;
@@ -1435,6 +1445,10 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     if (task.phase === ExperimentPhase.PRACTICE && body.section === 'feedback') {
       throw new BadRequestException('测试轮不提供反馈环节');
     }
+    const pair = await this.prisma.pairing.findFirst({ where: { sessionId: session.id } });
+    if (!body.participantId || body.participantId !== (body.role === 'A' ? pair?.participantAId : pair?.participantBId)) {
+      throw new BadRequestException('参与者与任务角色不符');
+    }
     if (task.phase === ExperimentPhase.PRACTICE) {
       await this.syncRuntime(sessionCode);
       const latest = await this.prisma.taskAssignment.findUnique({ where: { id: task.id } });
@@ -1453,7 +1467,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
-      if (task.phase === ExperimentPhase.PRACTICE) {
+      if (task.phase === ExperimentPhase.PRACTICE || body.role === 'B') {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
       }
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${task.id}`}))`;
@@ -1469,6 +1483,13 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       }
       const latest = await tx.taskAssignment.findUniqueOrThrow({ where: { id: task.id } });
       const version = checkDraftVersion(latest.draftVersions, `${body.role}:${body.section ?? 'main'}`, body.expectedRevision, body.mutationId);
+      if (!version.duplicate && task.phase === 'FORMAL' && body.role === 'B') {
+        const state = await tx.session.findUniqueOrThrow({ where: { id: session.id }, include: { segmentStates: true } });
+        if (latest.bCompletedAt || latest.bSequenceIndex === null || state.runtimePhase !== 'FORMAL_WORK'
+          || !state.currentSegmentEnds || state.currentSegmentEnds <= new Date()) throw new BadRequestException('当前任务已暂停或结束');
+        await this.captureReview(tx, latest, state.segmentStates, pair!.participantBId);
+        if (body.section === 'feedback') this.assertBAccessReady(state, latest, '反馈');
+      }
       if (!version.duplicate) await tx.taskAssignment.update({ where: { id: task.id }, data: { ...data, draftVersions: version.versions as Prisma.InputJsonValue } });
       return { ok: true, revision: version.revision, duplicate: version.duplicate };
     });
@@ -1489,68 +1510,37 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     return result;
   }
 
-  async viewAInfo(sessionCode: string, taskId: string) {
-    const session = await this.prisma.session.findUnique({ where: { code: sessionCode } });
-    if (!session) throw new NotFoundException(`Session ${sessionCode} not found`);
-    await this.assertRoleCanContinue(session.id, ParticipantRole.B);
-
-    const task = await this.prisma.taskAssignment.findFirst({ where: { id: taskId, sessionId: session.id } });
-    if (!task) throw new NotFoundException('Task not found');
-    if (task.phase === ExperimentPhase.PRACTICE) throw new BadRequestException('测试轮不显示本信息');
-    if (!task.aUnlockedForBAt) throw new BadRequestException('A 信息尚未解锁');
-    this.assertBAccessReady(task, '查看A信息');
-
-    const now = new Date();
-    const updated = await this.prisma.taskAssignment.update({
-      where: { id: task.id },
-      data: {
-        bViewedAInfoAt: task.bViewedAInfoAt ?? now,
-      },
-    });
-
-    if (!task.bViewedAInfoAt) {
-      await this.recordProgress({
-        sessionCode,
-        role: ParticipantRole.B,
-        stage: 'b_viewed_a_info',
-        payload: { taskId },
-      });
-    }
-    this.emitRuntimeInvalidated(sessionCode);
-
-    return { ok: true, task: updated };
+  async viewAInfo(sessionCode: string, taskId: string, participantId?: string) {
+    return this.viewA(sessionCode, taskId, participantId, 'bViewedAInfoAt');
   }
 
-  async viewAMaterials(sessionCode: string, taskId: string) {
-    const session = await this.prisma.session.findUnique({ where: { code: sessionCode } });
-    if (!session) throw new NotFoundException(`Session ${sessionCode} not found`);
+  async viewAMaterials(sessionCode: string, taskId: string, participantId?: string) {
+    return this.viewA(sessionCode, taskId, participantId, 'bViewedAMaterialsAt');
+  }
+
+  private async viewA(sessionCode: string, taskId: string, participantId: string | undefined, field: 'bViewedAInfoAt' | 'bViewedAMaterialsAt') {
+    const { session } = await this.syncRuntime(sessionCode);
+    if (!participantId || session.pairings[0]?.participantBId !== participantId) throw new BadRequestException('仅限当前 B');
     await this.assertRoleCanContinue(session.id, ParticipantRole.B);
-
-    const task = await this.prisma.taskAssignment.findFirst({ where: { id: taskId, sessionId: session.id } });
-    if (!task) throw new NotFoundException('Task not found');
-    if (task.phase === ExperimentPhase.PRACTICE) throw new BadRequestException('测试轮不显示本信息');
-    if (!task.aUnlockedForBAt) throw new BadRequestException('A 材料尚未解锁');
-    this.assertBAccessReady(task, '查看A原始材料');
-
-    const now = new Date();
-    const updated = await this.prisma.taskAssignment.update({
-      where: { id: task.id },
-      data: {
-        bViewedAMaterialsAt: task.bViewedAMaterialsAt ?? now,
-      },
+    const first = await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
+      const task = await tx.taskAssignment.findFirstOrThrow({ where: { id: taskId, sessionId: session.id }, include: { session: true } });
+      this.assertBAccessReady(task.session, task, '查看');
+      if (task[field]) return false;
+      await tx.taskAssignment.update({ where: { id: taskId }, data: { [field]: new Date() } });
+      return true;
     });
-
-    if (!task.bViewedAMaterialsAt) {
+    if (first) {
       await this.recordProgress({
         sessionCode,
         role: ParticipantRole.B,
-        stage: 'b_viewed_a_materials',
+        stage: field === 'bViewedAInfoAt' ? 'b_viewed_a_info' : 'b_viewed_a_materials',
         payload: { taskId },
       });
     }
     this.emitRuntimeInvalidated(sessionCode);
 
-    return { ok: true, task: updated };
+    return { ok: true, taskId, first };
   }
 
   async getQuestionnaire(sessionCode: string, participantId?: string) {
@@ -1882,10 +1872,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       data: {
         aSubmittedAt: task.aSubmittedAt ?? now,
         aUnlockedForBAt: task.aUnlockedForBAt ?? now,
-        bCanSubmitAt:
-          task.bCanSubmitAt && task.bCanSubmitAt > now
-            ? task.bCanSubmitAt
-            : (task.bCanSubmitAt ?? now),
+        bCanSubmitAt: task.bReviewCompletedAt ? now : null,
         bPostAAiLevel: task.bPostAAiLevel ?? this.getTaskAiLevel(synced.config, session.currentSegmentIndex, session),
         crossUpgradeBoundaryFlag: this.hasCrossUpgradeBoundary({
           ...task,
@@ -1906,18 +1893,23 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     return { ok: true, taskId };
   }
 
-  async bCompleteTask(sessionCode: string, taskId: string) {
+  async bCompleteTask(sessionCode: string, taskId: string, participantId?: string) {
     const synced = await this.syncRuntime(sessionCode);
     const session = synced.session;
     await this.assertRoleCanContinue(session.id, ParticipantRole.B);
     const task = session.tasks.find((item) => item.id === taskId);
     if (!task) throw new NotFoundException('Task not found');
     if (task.phase === ExperimentPhase.PRACTICE) throw new BadRequestException('测试轮到点自动提交，不提供反馈环节');
+    if (!participantId || session.pairings[0]?.participantBId !== participantId) throw new BadRequestException('仅限当前 B');
     if (!task.aUnlockedForBAt) throw new BadRequestException('A 信息尚未解锁');
     if (task.bCompletedAt) return { ok: true, taskId, duplicate: true };
-    this.assertBAccessReady(task, '提交');
+    this.assertBAccessReady(session, task, '提交');
 
     const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
+      const latest = await tx.taskAssignment.findUniqueOrThrow({ where: { id: taskId }, include: { session: true } });
+      if (latest.bCompletedAt) return { ok: true, taskId, duplicate: true };
+      this.assertBAccessReady(latest.session, latest, '提交');
       await tx.taskAssignment.update({
         where: { id: taskId },
         data: { bCompletedAt: new Date() },
@@ -1980,6 +1972,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       return { ok: true, taskId, allDone };
     });
 
+    if ('duplicate' in result) return result;
     this.emitSessionEvent(sessionCode, {
       type: 'b_task_completed',
       data: { taskId, sortOrder: task.sortOrder },
@@ -2161,12 +2154,13 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         include: {
           pairings: { include: { participantA: true, participantB: true } },
           tasks: { orderBy: [{ phase: 'asc' }, { sortOrder: 'asc' }] },
+          segmentStates: true,
           questionnaireAnswers: true,
         },
       });
 
       if (!session) throw new NotFoundException(`Session ${sessionCode} not found`);
-      if (session.runtimePhase === RuntimePhase.END || session.status === SessionStatus.COMPLETED) return;
+      if (session.runtimePhase === RuntimePhase.END || session.status === SessionStatus.COMPLETED || session.status === SessionStatus.TERMINATED) return;
 
       const now = new Date();
 
@@ -2175,6 +2169,26 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         if (advanced) return;
         // Only personal clocks control practice; no shared deadline or formal A-window path.
         return;
+      }
+
+      if (session.runtimePhase === RuntimePhase.FORMAL_WORK) {
+        const current = session.tasks.find(t => t.phase === 'FORMAL' && t.bSequenceIndex !== null && !t.bCompletedAt);
+        if (current && !current.bReviewCompletedAt && session.currentSegmentEnds && session.currentSegmentEnds > now && !current.bAssignedAt) {
+          // Only a genuinely resumed old company may use its audit timestamp. Never guess from A.
+          const audit = await tx.randomizationAudit.findUnique({ where: { sessionId: session.id } });
+          const log = Array.isArray(audit?.bAssignmentLog) ? audit.bAssignmentLog : [];
+          const row = log.map(v => v as Record<string, unknown>).find(v => v?.taskAssignmentId === current.id || v?.chosenTaskAssignmentId === current.id);
+          const start = typeof row?.assignedAt === 'string' ? new Date(row.assignedAt) : null;
+          if (start && Number.isFinite(+start)) {
+            await tx.taskAssignment.update({ where: { id: current.id }, data: { bAssignedAt: start } });
+          }
+        }
+        if (current && !current.bReviewCompletedAt) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${current.id}`}))`;
+          const latest = await tx.taskAssignment.findUniqueOrThrow({ where: { id: current.id } });
+          await this.captureReview(tx, latest, session.segmentStates, session.pairings[0]?.participantBId);
+          current.bReviewCompletedAt = latest.bReviewCompletedAt;
+        }
       }
 
       if (session.runtimePhase === RuntimePhase.FORMAL_WORK && session.currentSegmentEnds && session.currentSegmentEnds <= now) {
@@ -2186,10 +2200,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
             data: {
               aSubmittedAt: snapshotAt,
               aUnlockedForBAt: snapshotAt,
-              bCanSubmitAt:
-                currentATask.bCanSubmitAt && currentATask.bCanSubmitAt > snapshotAt
-                  ? currentATask.bCanSubmitAt
-                  : (currentATask.bCanSubmitAt ?? snapshotAt),
+              bCanSubmitAt: this.gateAt(currentATask, snapshotAt),
               bPostAAiLevel: this.getTaskAiLevel(config, session.currentSegmentIndex, session),
               crossUpgradeBoundaryFlag: this.hasCrossUpgradeBoundary(currentATask),
               aRemainingSeconds: 0,
@@ -2285,6 +2296,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     const refetched = await this.prisma.session.findUnique({
       where: { code: sessionCode },
       include: {
+        segmentStates: true,
         pairings: { include: { participantA: true, participantB: true } },
         tasks: { orderBy: [{ phase: 'asc' }, { sortOrder: 'asc' }] },
         questionnaireAnswers: true,
@@ -2323,15 +2335,15 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     const snapshotAt = currentATask.aDeadlineAt;
 
     await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
+      const latest = await tx.taskAssignment.findUniqueOrThrow({ where: { id: currentATask.id } });
+      if (latest.aSubmittedAt || !latest.aDeadlineAt || +latest.aDeadlineAt !== +snapshotAt) return;
       await tx.taskAssignment.update({
         where: { id: currentATask.id },
         data: {
           aSubmittedAt: snapshotAt,
           aUnlockedForBAt: snapshotAt,
-          bCanSubmitAt:
-            currentATask.bCanSubmitAt && currentATask.bCanSubmitAt > snapshotAt
-              ? currentATask.bCanSubmitAt
-              : (currentATask.bCanSubmitAt ?? snapshotAt),
+          bCanSubmitAt: this.gateAt(latest, snapshotAt),
           bPostAAiLevel: this.getTaskAiLevel(config, session.currentSegmentIndex, session),
           crossUpgradeBoundaryFlag: this.hasCrossUpgradeBoundary(currentATask),
           aRemainingSeconds: 0,
@@ -2349,26 +2361,6 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         });
       }
 
-      if (pairing?.participantBId) {
-        await tx.taskSnapshot.create({
-          data: {
-            sessionId: session.id,
-            taskAssignmentId: currentATask.id,
-            participantId: pairing.participantBId,
-            snapshotType: 'b_five_minute_snapshot',
-            scope: 'mainline',
-            role: 'B',
-            section: 'main',
-            segmentIndex: session.currentSegmentIndex,
-            takenReason: 'a_info_unlocked',
-            label: `5分钟快照 ${snapshotAt.toISOString()}`,
-            payload: {
-              bDraft: currentATask.bDraft,
-              bFeedbackDraft: currentATask.bFeedbackDraft,
-            } as Prisma.InputJsonValue,
-          } as Prisma.TaskSnapshotUncheckedCreateInput,
-        });
-      }
     });
 
     this.emitSessionEvent(sessionCode, {
@@ -3645,20 +3637,19 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       const pick = Math.floor(this.seededRandom(seed) * pool.length);
       const picked = pool[pick];
       const assignedAt = new Date();
-      const bCanSubmitAt = this.bReviewReadyAt(assignedAt);
       await tx.taskAssignment.update({
         where: { id: picked.id },
         data: {
           bSequenceIndex: nextSeq,
-          bCanSubmitAt,
+          bAssignedAt: assignedAt, bCanSubmitAt: null,
           bPostAAiLevel: picked.bPostAAiLevel ?? aiLevel,
           crossUpgradeBoundaryFlag: this.hasCrossUpgradeBoundary({ ...picked, bPostAAiLevel: picked.bPostAAiLevel ?? aiLevel }),
         },
       });
       await this.appendBAssignmentLog(tx, sessionId, {
         assignedAt: assignedAt.toISOString(),
-        bCanSubmitAt: bCanSubmitAt.toISOString(),
-        bReviewWindowSeconds: this.bCompanyReviewWindowMs / 1000,
+        bCanSubmitAt: null, bTimingVersion: reviewVersion,
+        bReviewWindowSeconds: reviewWindowMs / 1000,
         taskAssignmentId: picked.id,
         chosenTaskAssignmentId: picked.id,
         chosenCompanyId: picked.companyId,
@@ -3681,20 +3672,19 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
 
     if (preaCandidate) {
       const assignedAt = new Date();
-      const bCanSubmitAt = this.bReviewReadyAt(assignedAt);
       await tx.taskAssignment.update({
         where: { id: preaCandidate.id },
         data: {
           bSequenceIndex: nextSeq,
-          bCanSubmitAt,
+          bAssignedAt: assignedAt, bCanSubmitAt: null,
           bPreAAiLevel: preaCandidate.bPreAAiLevel ?? aiLevel,
           crossUpgradeBoundaryFlag: this.hasCrossUpgradeBoundary({ ...preaCandidate, bPreAAiLevel: preaCandidate.bPreAAiLevel ?? aiLevel }),
         },
       });
       await this.appendBAssignmentLog(tx, sessionId, {
         assignedAt: assignedAt.toISOString(),
-        bCanSubmitAt: bCanSubmitAt.toISOString(),
-        bReviewWindowSeconds: this.bCompanyReviewWindowMs / 1000,
+        bCanSubmitAt: null, bTimingVersion: reviewVersion,
+        bReviewWindowSeconds: reviewWindowMs / 1000,
         taskAssignmentId: preaCandidate.id,
         chosenTaskAssignmentId: preaCandidate.id,
         chosenCompanyId: preaCandidate.companyId,
@@ -3838,17 +3828,40 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     return Math.max(0, Math.ceil((endsAt.getTime() - Date.now()) / 1000));
   }
 
-  private bReviewReadyAt(assignedAt: Date) {
-    return new Date(assignedAt.getTime() + this.bCompanyReviewWindowMs);
+  private gateAt(task: TaskAssignment, submitted: Date) {
+    return task.bReviewCompletedAt ? new Date(Math.max(+task.bReviewCompletedAt, +submitted)) : null;
   }
 
-  private isBAccessReady(task?: Pick<TaskAssignment, 'aUnlockedForBAt' | 'bCanSubmitAt'> | null, now = new Date()) {
-    return Boolean(task?.aUnlockedForBAt && task?.bCanSubmitAt && task.bCanSubmitAt <= now);
+  // Caller owns both the session clock and draft locks. Snapshot before accepting a later revision.
+  private async captureReview(tx: Prisma.TransactionClient, task: TaskAssignment, states: SessionSegmentState[], participantId?: string | null) {
+    if (task.bReviewCompletedAt || !participantId || task.bCompletedAt) return;
+    const review = bReview(task, states);
+    if (!review?.bReviewThresholdAt) return;
+    const data = { bReviewCompletedAt: review.bReviewThresholdAt, bCanSubmitAt: review.bCorrectedCanSubmitAt };
+    const changed = await tx.taskAssignment.updateMany({ where: { id: task.id, bReviewCompletedAt: null }, data });
+    if (!changed.count) return;
+    Object.assign(task, data);
+    await tx.taskSnapshot.create({ data: {
+      sessionId: task.sessionId, taskAssignmentId: task.id, participantId,
+      snapshotType: 'b_five_minute_snapshot', scope: 'mainline', role: 'B', section: 'main',
+      segmentIndex: review.bReviewSegmentIndex, takenReason: 'b_effective_work_300s', schemaVersion: 2,
+      label: `5分钟快照 ${review.bReviewThresholdAt.toISOString()}`,
+      createdAt: new Date(),
+      payload: { bDraft: task.bDraft, bFeedbackDraft: task.bFeedbackDraft,
+        targetAt: review.bReviewThresholdAt.toISOString(), bTimingVersion: reviewVersion },
+    } });
   }
 
-  private assertBAccessReady(task: Pick<TaskAssignment, 'aUnlockedForBAt' | 'bCanSubmitAt'>, action: string) {
-    if (!task.bCanSubmitAt || task.bCanSubmitAt > new Date()) {
-      throw new BadRequestException(`当前公司需处理满 5 分钟后才能${action}`);
+  private isBAccessReady(session: Session, task?: TaskAssignment, now = new Date()) {
+    return Boolean(session.status === 'IN_PROGRESS' && session.runtimePhase === 'FORMAL_WORK' && session.currentSegmentEnds && session.currentSegmentEnds > now
+      && task?.phase === 'FORMAL' && task.bSequenceIndex !== null && !task.bCompletedAt && !task.frozenAt
+      && task.aSubmittedAt && task.aSubmittedAt <= now && task.aUnlockedForBAt
+      && task.bReviewCompletedAt && task.bReviewCompletedAt <= now && task.bCanSubmitAt && task.bCanSubmitAt <= now);
+  }
+
+  private assertBAccessReady(session: Session, task: TaskAssignment, action: string) {
+    if (!this.isBAccessReady(session, task)) {
+      throw new BadRequestException(`正式工作期间，A 已提交且 B 累计工作满 5 分钟后才能${action}`);
     }
   }
 
@@ -3969,14 +3982,18 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     company: Record<string, unknown>,
     assignedRole?: ParticipantRole | null,
     fallbackCompany?: Record<string, unknown> | null,
+    allowAMaterials = false,
   ) {
     const usingFallback = !this.hasUsableMaterials(company) && fallbackCompany && this.hasUsableMaterials(fallbackCompany);
     const sourceCompany = usingFallback ? fallbackCompany : company;
     const sourceCompanyId = String(sourceCompany.id);
+    const profile = sourceCompany.researchProfile as Record<string, unknown> | undefined;
     const materials = normalizeMaterials(sourceCompany.materials)
       .filter((item) => !this.isResearchOnlyMaterial(item))
       .filter((item) => this.isVisibleToRole(item, assignedRole))
-      .map((item) => ({
+      .map((item) => assignedRole === 'B' && item.metadata?.participantRole === 'A' && !allowAMaterials
+        ? { id: item.id, displayName: item.displayName, kind: item.kind, metadata: { participantRole: 'A' }, url: '' }
+        : ({
         ...item,
         url: buildMaterialPublicUrl(sourceCompanyId, item.storageKey),
       }));
@@ -3989,7 +4006,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       tags: Array.isArray(company.tags) ? company.tags : [],
       summary: String(company.summary ?? ''),
       materials,
-      researchProfile: usingFallback ? sourceCompany.researchProfile ?? null : company.researchProfile ?? null,
+      researchProfile: assignedRole === 'B' ? { alias: profile?.alias, companyCode: profile?.companyCode, industry: profile?.industry } : profile ?? null,
       autoFillSourceMaterialId: usingFallback
         ? sourceCompany.autoFillSourceMaterialId ?? null
         : company.autoFillSourceMaterialId ?? null,

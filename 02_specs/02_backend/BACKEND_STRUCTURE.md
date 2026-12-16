@@ -120,7 +120,9 @@
 - 到点后系统自动提交
 - 自动提交时解锁给 B
 - B 可在开放前先看自己的材料、写草稿、用 AI
-- B 每次被分配公司时写入 `bCanSubmitAt = assignedAt + 5min`
+- 分配写 `bAssignedAt`；`b-review.ts` 累加正式 WORK 区间。满 300 秒写 `bReviewCompletedAt` 和单次快照，A 已交时写双条件较晚时点 `bCanSubmitAt`，否则等 A。
+- 资料下载须签名；B 查看与完成须绑定当前 B。草稿校验所属人，跨角色仅在主动查看后返回共享字段。任务全集、快照和完整进度限 Admin。
+- 登录前置补全默认关闭；开启后凭证绑定参与者与表单，提交、财务写入及准入同事务。`FinanceConfig/FinanceIdentity/FinanceAudit` 独立于研究导出。
 - `view-a-info`、`view-a-materials`、`b-complete` 必须同时校验 A 已提交和 `bCanSubmitAt <= now`；locked pool / PreA 只决定分配哪家公司，不决定是否立刻开放
 - B 开放后可直接提交
 - 是否点击过“查看 A 信息”不再作为提交门槛，但仍要记录行为

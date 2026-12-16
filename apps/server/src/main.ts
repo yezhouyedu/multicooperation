@@ -15,10 +15,10 @@ if (process.env.NODE_ENV !== 'production') {
 
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
-import express, { json } from 'express';
-import type { NextFunction, Request, Response } from 'express';
+import { json } from 'express';
 import { AppModule } from './app.module';
 import { storagePath, storageRoot } from './storage-paths';
+import { mountMaterials } from './admin/materials';
 
 async function bootstrap() {
   const uploadsRoot = storageRoot();
@@ -31,13 +31,7 @@ async function bootstrap() {
     cors: true,
   });
   app.use(json({ limit: '10mb' }));
-  app.use('/uploads/materials', (_req: Request, res: Response, next: NextFunction) => {
-    res.header('Access-Control-Allow-Origin', '*');
-    res.header('Access-Control-Allow-Methods', 'GET,HEAD,OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Range');
-    next();
-  });
-  app.use('/uploads/materials', express.static(resolve(uploadsRoot, 'materials')));
+  mountMaterials(app, uploadsRoot);
   const configService = app.get(ConfigService);
   const port = configService.get<number>('SERVER_PORT') ?? 3001;
   await app.listen(port);

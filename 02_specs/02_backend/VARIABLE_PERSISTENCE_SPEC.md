@@ -97,7 +97,8 @@ A0-A8 的实际 AI、提醒、叙事与指导语暴露必须和 session 快照�
 ### 4.2 任务1与公司流转
 
 - A 的正式公司顺序、5 分钟窗口、自动提交与内容快照。
-- B 的 locked pool / PreA fallback 分配路径、候选池、seed 和 `bCanSubmitAt`。
+- B 的 locked pool / PreA fallback 分配路径、候选池、seed 及 `bAssignedAt`。分配日志不预测开放；`bReviewCompletedAt` 在有效工作 300 秒时落库，`bCanSubmitAt` 取达标与 A 提交较晚者。
+- 版本快照、A.3 选择和实际文字、B 来源与长度、提前查看/提交复算及 AI 请求指标按[数据库文件夹手册](../04_pre_deploy/数据库文件夹手册.md)；财务表不参加科研序列化。
 - B 查看 A 信息、解锁 A 原始材料与最终提交的独立时间戳。
 - B 实际发送反馈时的 B 来源任务/公司，以及服务端快照的 A 当时活动任务/公司。
 - B 查看 A 原始材料时成对的前台可见/获焦区间事件；导出按公司合并为累计毫秒数。

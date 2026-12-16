@@ -13,13 +13,14 @@ describe('versioned draft persistence wiring', () => {
     };
     const prisma = {
       session: { findUnique: jest.fn().mockResolvedValue({ id: 's' }) },
+      pairing: { findFirst: jest.fn().mockResolvedValue({ participantAId: 'a' }) },
       taskAssignment: { findFirst: jest.fn(async () => structuredClone(task)) },
       $transaction: jest.fn((fn) => { const next = serial.then(() => fn(tx)); serial = next.catch(() => undefined); return next; }),
     };
     const service = new ExperimentService(prisma as never, {} as never);
     jest.spyOn(service as any, 'assertRoleCanContinue').mockResolvedValue(undefined);
     jest.spyOn(service, 'recordProgress').mockResolvedValue({ ok: true } as never);
-    const save = (revision: number, mutationId: string, payload = mutationId) => service.saveTaskDraft('S', 't', { role: 'A', payload: { text: payload }, expectedRevision: revision, mutationId } as never);
+    const save = (revision: number, mutationId: string, payload = mutationId) => service.saveTaskDraft('S', 't', { role: 'A', participantId: 'a', payload: { text: payload }, expectedRevision: revision, mutationId } as never);
     return { service, tx, save, task: () => task };
   }
   it('only one concurrent save can win the same revision', async () => {

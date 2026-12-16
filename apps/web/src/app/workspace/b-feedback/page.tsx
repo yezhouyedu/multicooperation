@@ -46,10 +46,11 @@ export default function WorkspaceBFeedbackPage() {
 
   async function handleSubmitted() {
     if (!bootstrap || !runtime?.currentTask) return;
-    await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/b-complete`, {
+    const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/b-complete`, {
       method: 'POST',
-      headers: idempotencyHeaders(`b-complete:${bootstrap.sessionCode}:${runtime.currentTask.id}`),
-    }).catch(() => {});
+      headers: idempotencyHeaders(`b-complete:${bootstrap.sessionCode}:${runtime.currentTask.id}`, { 'X-Participant-Id': bootstrap.participantId }),
+    });
+    if (!response.ok) throw new Error('提交未完成，请在工作段内重试');
     sessionStorage.removeItem(`b_feedback_resume:${bootstrap.sessionCode}`);
     router.push('/workspace/b');
   }

@@ -2,6 +2,7 @@
 
 import { AdminSidefeedPanel } from '@/components/admin-sidefeed-panel';
 import { AdminAiSettingsPanel } from '@/components/admin-ai-settings-panel';
+import { FinanceRecords, FinanceSettings } from '@/components/admin-finance';
 import { CompanyMaterialPanel } from '@/components/company-material-panel';
 import { adminFetch, clearAdminToken, hasAdminToken, loginAdmin } from '@/lib/admin-auth';
 import type { CompanyData } from '@/lib/session-runtime';
@@ -15,7 +16,7 @@ const fetch = (input: RequestInfo | URL, init?: RequestInit) => {
   return url.includes('/admin/') ? adminFetch(input, init) : rawFetch(input, init);
 };
 
-type TabId = 'sessions' | 'participants' | 'config' | 'integrity' | 'questionnaires' | 'materials' | 'sidefeed' | 'ai-settings';
+type TabId = 'sessions' | 'participants' | 'config' | 'integrity' | 'questionnaires' | 'materials' | 'sidefeed' | 'ai-settings' | 'finance';
 
 type SessionSummary = {
   id: string;
@@ -179,6 +180,7 @@ const NAV_ITEMS: { id: TabId; label: string }[] = [
   { id: 'materials', label: '\u6750\u6599\u7ba1\u7406' },
   { id: 'sidefeed', label: '任务2调度' },
   { id: 'ai-settings', label: 'AI \u53c2\u6570' },
+  { id: 'finance', label: '财务资料' },
 ];
 
 async function fetchJsonWithRetry<T>(url: string, init?: RequestInit, attempts = 4): Promise<T> {
@@ -223,7 +225,7 @@ function SessionsTab() {
 
   async function loadProgress(code: string) {
     try {
-      const response = await fetch(`${serverBaseUrl}/experiment/session/${code}/progress`, { cache: 'no-store' });
+      const response = await adminFetch(`${serverBaseUrl}/experiment/session/${code}/progress`, { cache: 'no-store' });
       if (!response.ok) throw new Error('progress failed');
       const data = (await response.json()) as {
         progresses: { id: string; stage: string; participant: { role: string | null } }[];
@@ -1074,6 +1076,7 @@ function ConfigTab() {
   return (
     <div className="space-y-5">
       <ExperimentRunPanel activeMode={config.activeExperimentMode} onChanged={load} />
+      <FinanceSettings />
       <div className="hidden">
         <div className="mb-4 flex items-center justify-between gap-3">
           <div>
@@ -2212,6 +2215,7 @@ export default function AdminPage() {
         {activeTab === 'materials' ? <MaterialsLibraryTab /> : null}
         {activeTab === 'sidefeed' ? <AdminSidefeedPanel /> : null}
         {activeTab === 'ai-settings' ? <AdminAiSettingsPanel /> : null}
+        {activeTab === 'finance' ? <FinanceRecords /> : null}
       </div>
     </main>
   );

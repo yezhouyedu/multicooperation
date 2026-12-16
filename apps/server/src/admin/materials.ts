@@ -8,7 +8,9 @@ import {
   statSync,
   writeFileSync,
 } from 'fs';
-import { randomUUID } from 'crypto';
+import { createHmac, randomBytes, randomUUID } from 'crypto';
+import type { INestApplication } from '@nestjs/common';
+import express, { NextFunction, Request, Response } from 'express';
 import { dirname, extname, join, relative, resolve } from 'path';
 import { storagePath } from '../storage-paths';
 
@@ -113,8 +115,32 @@ export function ensureCompanyStorageDir(companyId: string) {
   return dir;
 }
 
+const materialSecret = randomBytes(32);
+function materialSignature(path: string, expires: number) {
+  return createHmac('sha256', materialSecret).update(`${expires}:${path}`).digest('base64url');
+}
+
+export function mountMaterials(app: INestApplication, root: string) {
+  app.use('/uploads/materials', (req: Request, res: Response, next: NextFunction) => {
+    res.header('Access-Control-Allow-Origin', '*');
+    res.header('Access-Control-Allow-Methods', 'GET,HEAD,OPTIONS');
+    res.header('Access-Control-Allow-Headers', 'Origin, X-Requested-With, Content-Type, Accept, Range');
+    if (req.method === 'OPTIONS') return res.sendStatus(204);
+    const exp = Number(req.query.exp);
+    let path: string;
+    try { path = decodeURIComponent(req.path); } catch { return res.sendStatus(400); }
+    if (!(exp > Date.now()) || materialSignature(path, exp) !== req.query.sig) return res.sendStatus(403);
+    res.header('Cache-Control', 'private, no-store');
+    next();
+  });
+  app.use('/uploads/materials', express.static(resolve(root, 'materials')));
+}
+
 export function buildMaterialPublicUrl(companyId: string, storageKey: string) {
-  return `/uploads/materials/${companyId}/${storageKey}`;
+  const path = `/${companyId}/${storageKey}`;
+  // Stable across runtime polls so the PDF viewer does not reload every two seconds.
+  const expires = (Math.floor(Date.now() / 3600000) + 3) * 3600000;
+  return `/uploads/materials/${encodeURIComponent(companyId)}/${encodeURIComponent(storageKey)}?exp=${expires}&sig=${materialSignature(path, expires)}`;
 }
 
 export function inferMaterialKind(filename: string): MaterialKind | null {

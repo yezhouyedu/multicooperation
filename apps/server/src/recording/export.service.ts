@@ -17,6 +17,7 @@ import { basename, join, resolve } from 'path';
 import { normalizeMaterials } from '../admin/materials';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from './storage.service';
+import { bReview, reviewVersion } from '../experiment/b-review';
 
 type ExportScope = {
   sessionCodes?: string[];
@@ -593,6 +594,7 @@ export class ExportService {
         )
         .map((snapshot) => ({
           snapshotType: snapshot.snapshotType,
+          schemaVersion: snapshot.schemaVersion,
           takenReason: snapshot.takenReason,
           segmentIndex: snapshot.segmentIndex,
           createdAt: snapshot.createdAt.toISOString(),
@@ -933,6 +935,33 @@ export class ExportService {
     };
   }
 
+  private reviewTiming(session: SessionExportRecord, task: SessionExportRecord['tasks'][number]) {
+    if (task.phase !== 'FORMAL') return null;
+    const segments = session.segmentStates ?? [];
+    const start = this.bAssignedAtDate(session, task.id);
+    const at = (date: Date | null) => date ? bReview(task, segments, date, start)?.bEffectiveWorkMs ?? null : null;
+    const end = ['TERMINATED', 'COMPLETED'].includes(session.status) ? session.updatedAt : new Date();
+    const clock = bReview(task, segments, end, start);
+    if (!clock) return null;
+    const gate = clock.bCorrectedCanSubmitAt;
+    const elapsedAtGate = at(gate);
+    const delay = (date: Date | null) => {
+      const elapsed = at(date);
+      return elapsed === null || elapsedAtGate === null ? null : elapsed - elapsedAtGate;
+    };
+    return {
+      ...clock,
+      bReviewThresholdAt: clock.bReviewThresholdAt?.toISOString() ?? null,
+      bCorrectedCanSubmitAt: gate?.toISOString() ?? null,
+      bEffectiveMsAtInfo: at(task.bViewedAInfoAt),
+      bEffectiveMsAtMaterials: at(task.bViewedAMaterialsAt),
+      bEffectiveMsAtSubmit: at(task.bCompletedAt),
+      bInfoDelayFromGateMs: delay(task.bViewedAInfoAt),
+      bMaterialsDelayFromGateMs: delay(task.bViewedAMaterialsAt),
+      bSubmitDelayFromGateMs: delay(task.bCompletedAt),
+    };
+  }
+
   private buildCompanyMetadata(
     session: SessionExportRecord,
     task: SessionExportRecord['tasks'][number],
@@ -996,6 +1025,8 @@ export class ExportService {
         aSubmittedAt: task.aSubmittedAt?.toISOString() ?? null,
         aUnlockedForBAt: task.aUnlockedForBAt?.toISOString() ?? null,
         bAssignedAt: this.bAssignedAt(session, task.id),
+        bReviewCompletedAt: task.bReviewCompletedAt?.toISOString() ?? null,
+        ...this.reviewTiming(session, task),
         bCanSubmitAt: task.bCanSubmitAt?.toISOString() ?? null,
         bViewedAInfoAt: task.bViewedAInfoAt?.toISOString() ?? null,
         bViewedAMaterialsAt: task.bViewedAMaterialsAt?.toISOString() ?? null,
@@ -1018,6 +1049,8 @@ export class ExportService {
   ) {
     const isA = role === ParticipantRole.A;
     const payload = isA ? task.aDraft : task.bDraft;
+    const draft = this.parseObject(payload);
+    const assessment = typeof draft.overallAssessment === 'string' ? draft.overallAssessment.trim() : null;
     return {
       internalRole: role,
       displayRole: this.displayRole(role),
@@ -1030,6 +1063,14 @@ export class ExportService {
       submitType: isA && task.aSubmittedAt ? 'auto_or_system' : null,
       fields: payload ?? {},
       rawDraft: payload ?? {},
+      observations: isA ? {
+        handoffMemoChoice: draft.handoffMemoChoice ?? null,
+        handoffMemoFilled: draft.handoffMemoFilled ?? (typeof draft.handoffMemo === 'string' ? !!draft.handoffMemo.trim() : null),
+      } : {
+        assessmentLength: assessment?.length ?? null,
+        assessmentOver120: assessment === null ? null : assessment.length > 120,
+        assessmentMentionsDecision: assessment === null ? null : assessment.includes('投资'),
+      },
       rawFeedbackDraft:
         role === ParticipantRole.B ? (task.bFeedbackDraft ?? {}) : {},
     };
@@ -1077,6 +1118,11 @@ export class ExportService {
       role,
       displayRole: this.displayRole(role),
       treatments: {
+        instructionVersion: this.snapshotValue(session, 'instructionVersion'),
+        taskFormVersion: this.snapshotValue(session, 'taskFormVersion'),
+        bTimingVersion: this.snapshotValue(session, 'bTimingVersion'),
+        scoringRulesVersion: this.snapshotValue(session, 'scoringRulesVersion'),
+        sideCorrectPoints: this.snapshotValue(session, 'sideCorrectPoints'),
         practiceTiming: this.buildPracticeTiming(session, participantId, role),
         experimentMode: session.experimentMode,
         experimentRunId: session.experimentRunId,
@@ -1836,6 +1882,7 @@ export class ExportService {
   private bAssignedAtFromTask(task: SessionExportRecord['tasks'][number]) {
     // Practice has independent clocks; never infer B's start from A's completion.
     if (task.phase === ExperimentPhase.PRACTICE) return null;
+    if (task.bAssignedAt) return task.bAssignedAt;
     return task.bPreAAiLevel ? task.aStartedAt : task.aSubmittedAt;
   }
 
@@ -1862,6 +1909,7 @@ export class ExportService {
 
   private bAssignedAt(session: SessionExportRecord, taskId: string) {
     const task = session.tasks?.find((row) => row.id === taskId);
+    if (task?.bAssignedAt) return task.bAssignedAt.toISOString();
     if (task?.phase === ExperimentPhase.PRACTICE) {
       const participantBId = session.pairings?.[0]?.participantBId;
       const timer = (session.progresses ?? []).find((row) => row.participantId === participantBId && row.stage === 'practice_timer_started');
@@ -2330,14 +2378,16 @@ export class ExportService {
           item.segmentIndex === segmentIndex,
       );
       const startedAt = state?.startedAt ?? null;
-      const endedAt = state?.completedAt ?? state?.endsAt ?? null;
+      const capped = this.snapshotValue(session, 'bTimingVersion') === reviewVersion
+        && state?.completedAt && state.endsAt && state.completedAt > state.endsAt;
+      const endedAt = capped ? state.endsAt : state?.completedAt ?? state?.endsAt ?? null;
       return {
         workSegment: this.workSegmentFromSegmentIndex(segmentIndex),
         segmentIndex,
         startedAt: startedAt?.toISOString() ?? null,
         plannedEndsAt: state?.endsAt?.toISOString() ?? null,
         actualCompletedAt: state?.completedAt?.toISOString() ?? null,
-        endTimeSource: state?.completedAt ? 'actual_completed_at' : state?.endsAt ? 'planned_fallback' : null,
+        endTimeSource: capped ? 'deadline_cap' : state?.completedAt ? 'actual_completed_at' : state?.endsAt ? 'planned_fallback' : null,
         endedAt: endedAt?.toISOString() ?? null,
         durationMs:
           startedAt && endedAt
@@ -2649,6 +2699,7 @@ export class ExportService {
             this.taskFirstSeenSegment(task, role),
           ),
           enteredAt: enteredAt?.toISOString() ?? null,
+          ...(role === 'B' ? { bReview: this.reviewTiming(session, task) } : {}),
           exitedAt: exitedAt?.toISOString() ?? null,
           sideMs: companySideMs,
           mainMs:

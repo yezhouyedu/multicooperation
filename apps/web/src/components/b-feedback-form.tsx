@@ -242,7 +242,7 @@ export function BFeedbackForm({
         });
         if (!feedbackResponse.ok) throw new Error('反馈发送失败');
       }
-      onSubmitted();
+      await onSubmitted();
     } catch (err) {
       setError(err instanceof Error ? err.message : '提交失败');
     } finally {

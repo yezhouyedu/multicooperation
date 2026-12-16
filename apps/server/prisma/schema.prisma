@@ -172,6 +172,8 @@ model TaskAssignment {
   bViewedAInfoAt           DateTime?
   bViewedAMaterialsAt      DateTime?
   bCanSubmitAt             DateTime?
+  bAssignedAt              DateTime?
+  bReviewCompletedAt       DateTime?
   bCompletedAt             DateTime?
   bSequenceIndex           Int?
   aAiLevelAtWindow         AiLevel?
@@ -287,6 +289,33 @@ model ExperimentConditionSlot {
   @@unique([experimentRunId, blockIndex, positionInBlock])
   @@index([experimentRunId, status, globalPosition])
   @@index([experimentCondition])
+}
+
+model FinanceConfig {
+  id       String @id
+  enabled  Boolean @default(false)
+  guidance String
+  fields   Json
+  version  String
+}
+
+// Separate retention boundary: resetting an experiment must not erase payment records.
+model FinanceIdentity {
+  id            String @id @default(cuid())
+  sessionId     String
+  participantId String
+  schemaVersion String
+  ciphertext    String
+  createdAt     DateTime @default(now())
+  @@unique([sessionId, participantId])
+}
+
+model FinanceAudit {
+  id        String @id @default(cuid())
+  action    String
+  count     Int
+  digest    String
+  createdAt DateTime @default(now())
 }
 
 model SessionSegmentState {

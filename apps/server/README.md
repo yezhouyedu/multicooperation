@@ -1,5 +1,7 @@
 # apps/server
 
+2026-12-16：正式 B 以 `b-review.ts` 累计工作段 300 秒，A 已提交后才可查看、反馈或提交。草稿写入须带 `participantId`，B 查看与提交须带 `X-Participant-Id`，材料使用签名链接。财务补全默认关闭，独立密钥与处置流程见[运行手册](../../02_specs/05_server_deploy/部署运行手册.md)。[变量解释](../../02_specs/04_pre_deploy/数据库文件夹手册.md)。
+
 这是 `multi cooperation` 项目的后端应用，负责实验运行时、自动配对、A0-A8 条件槽位分配、线上质量状态机、阶段引擎、草稿与快照、AI 接口、变量导出、admin 实验局与材料管理。
 
 ## 1. 技术基线

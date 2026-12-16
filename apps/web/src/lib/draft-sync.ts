@@ -5,7 +5,7 @@ import { createIdempotencyKey } from './idempotency';
 const serverBaseUrl = process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001';
 export type DraftSection = 'main' | 'feedback';
 export type DraftRole = 'A' | 'B';
-type DraftInput = { sessionCode: string; taskId: string; role: DraftRole; section: DraftSection; payload: unknown };
+type DraftInput = { sessionCode: string; taskId: string; role: DraftRole; section: DraftSection; payload: unknown; participantId?: string };
 export type DraftRecord = DraftInput & { key: string; updatedAt: number; revision: number; mutationId: string; conflict?: boolean };
 type QueuedDraft = DraftRecord & { attempts: number; lastError?: string };
 export type DraftSyncStatus = { pendingCount: number; syncing: boolean; lastError?: string };
@@ -68,6 +68,7 @@ export async function hydrateDraft(input: DraftInput, revision: number) {
 }
 
 export async function persistDraft(input: DraftInput) {
+  input = { ...input, participantId: sessionStorage.getItem('exp_participant_id') ?? undefined };
   const key = draftRecordKey(input.sessionCode, input.taskId, input.role, input.section);
   const mutationId = createIdempotencyKey(`draft:${key}`);
   await mutate(key, (local, queued) => {
@@ -111,7 +112,7 @@ async function syncKey(key: string) {
       const response = await fetch(`${serverBaseUrl}/experiment/session/${item.sessionCode}/tasks/${item.taskId}/draft`, {
         method: 'POST', signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role: item.role, section: item.section, payload: item.payload, expectedRevision: item.revision ?? 0, mutationId: item.mutationId }),
+        body: JSON.stringify({ participantId: item.participantId ?? sessionStorage.getItem('exp_participant_id'), role: item.role, section: item.section, payload: item.payload, expectedRevision: item.revision ?? 0, mutationId: item.mutationId }),
       });
       if (!response.ok) {
         await mutate(key, (local, queued) => {

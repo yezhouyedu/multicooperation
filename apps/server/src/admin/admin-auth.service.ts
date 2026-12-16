@@ -40,7 +40,7 @@ export class AdminAuthService {
     }
   }
 
-  private verifyPassword(password: string) {
+  verifyPassword(password: string) {
     return this.safeEquals(password, this.getPassword());
   }
 

@@ -43,7 +43,7 @@ async function main() {
   session = await db.session.create({ data: { code: `R${tag}`, status: 'IN_PROGRESS', runtimePhase: 'FORMAL_WORK', currentPhase: 'FORMAL', currentSegmentIndex: 1, currentSegmentType: 'WORK', currentSegmentStarts: new Date(), currentSegmentEnds: new Date(Date.now() + 3600000), experimentSnapshot: { aiEnabled: true, aiCondition: 'BASIC', onlineIntegrity: { enabled: false } } } });
   await db.pairing.create({ data: { sessionId: session.id, participantAId: a.id, participantBId: b.id } });
   const task = await db.taskAssignment.create({ data: { sessionId: session.id, companyId: company.id, sortOrder: 1, sequenceIndex: 1, phase: 'FORMAL' } });
-  const save = (expectedRevision, mutationId, role = 'A', section = 'main') => service.saveTaskDraft(session.code, task.id, { role, section, expectedRevision, mutationId, payload: { marker: mutationId } });
+  const save = (expectedRevision, mutationId, role = 'A', section = 'main') => service.saveTaskDraft(session.code, task.id, { participantId: role === 'A' ? a.id : b.id, role, section, expectedRevision, mutationId, payload: { marker: mutationId } });
   const races = await Promise.allSettled(Array.from({ length: 60 }, (_, i) => save(0, `same-revision-${i}`)));
   assert.equal(races.filter((item) => item.status === 'fulfilled').length, 1);
   assert.equal(races.filter((item) => item.status === 'rejected' && item.reason.getStatus?.() === 409).length, 59);
@@ -54,6 +54,8 @@ async function main() {
   assert(duplicates.every((item) => item.duplicate && item.revision === 1));
   assert.equal(await db.taskProgress.count({ where: { sessionId: session.id, stage: 'a_form_saved' } }), 1);
   check('20 retries do not advance version or duplicate audit', { version: 1 });
+  const gate = new Date();
+  await db.taskAssignment.update({ where: { id: task.id }, data: { bSequenceIndex: 1, bAssignedAt: new Date(+gate - 300000), aSubmittedAt: gate, bReviewCompletedAt: gate, bCanSubmitAt: gate } });
   await Promise.all([save(0, 'b-main', 'B'), save(0, 'b-feedback', 'B', 'feedback')]);
   assert.equal(Object.keys((await db.taskAssignment.findUniqueOrThrow({ where: { id: task.id } })).draftVersions).length, 3);
   check('A/B/feedback revisions remain independent');

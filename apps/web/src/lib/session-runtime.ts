@@ -61,6 +61,9 @@ export type RuntimeTask = {
   bViewedAInfoAt: string | null;
   bViewedAMaterialsAt: string | null;
   bCanSubmitAt: string | null;
+  bReviewRemainingSeconds?: number | null;
+  bReviewCompletedAt?: string | null;
+  bAssignedAt?: string | null;
   bCompletedAt: string | null;
   aAiLevelAtWindow: 'BASIC' | 'ADVANCED' | null;
   bPreAAiLevel: 'BASIC' | 'ADVANCED' | null;
@@ -486,6 +489,11 @@ export function useSessionRuntime() {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (taskCountdown === 0 && runtime?.assignedRole === 'B' && runtime.phase === 'formal_work'
+      && runtime.currentTask?.bReviewRemainingSeconds) void refresh();
+  }, [taskCountdown, runtime?.assignedRole, runtime?.phase, runtime?.currentTask?.bReviewRemainingSeconds, refresh]);
+
   const countdownLabel = useMemo(() => formatSeconds(segmentCountdown), [segmentCountdown]);
   const taskCountdownLabel = useMemo(() => formatSeconds(taskCountdown), [taskCountdown]);
 
@@ -528,10 +536,12 @@ export function useTaskDraft(
       const url = `${serverBaseUrl}/experiment/session/${sessionCode}/tasks/${taskId}/draft?role=${role}&section=${section}&participantId=${encodeURIComponent(participantId)}`;
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) throw new Error('Failed to load task draft');
-      const data = (await res.json()) as { ok: boolean; payload: unknown; revision?: number };
+      const data = (await res.json()) as { ok: boolean; payload: unknown; revision?: number; shared?: boolean };
+      if (data.shared) { setDraft(data.payload); return; }
       const local = await hydrateDraft({ sessionCode, taskId, role, section, payload: data.payload }, data.revision ?? 0);
       setDraft(local?.payload ?? data.payload ?? null);
     } catch {
+      if (role !== window.sessionStorage.getItem('exp_role')) { setDraft(null); return; }
       const local = await loadLocalDraft(sessionCode, taskId, role, section as DraftSection).catch(() => null);
       setDraft(local?.payload ?? null);
     } finally {

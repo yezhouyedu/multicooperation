@@ -5,7 +5,9 @@ describe('pairing admission transaction', () => {
     const tx = {
       $executeRaw: jest.fn(),
       session: { findFirst: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 's', code: 'CODE', pairings: [{ id: 'pair', participantAId: 'first', participantBId: null }] }), update: jest.fn() },
-      participant: { update: jest.fn() }, pairing: { update: jest.fn() }, experimentEvent: { create: jest.fn(), createMany: jest.fn() },
+      participant: { update: jest.fn(), findUnique: jest.fn().mockResolvedValue({ id: 'second', isActive: true }) },
+      financeConfig: { findUnique: jest.fn().mockResolvedValue(null) },
+      pairing: { update: jest.fn() }, experimentEvent: { create: jest.fn(), createMany: jest.fn() },
     };
     const prisma = { participant: { findUnique: jest.fn().mockResolvedValue({ id: 'second', isActive: true }) }, session: { findFirst: jest.fn().mockResolvedValue(null) }, $transaction: jest.fn((fn, _options) => fn(tx)) };
     const audit = { record: jest.fn() };

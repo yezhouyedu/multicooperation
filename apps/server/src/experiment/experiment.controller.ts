@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Headers, MessageEvent, Param, Post, Query, Sse } from '@nestjs/common';
+import { Body, Controller, Get, Headers, MessageEvent, Param, Post, Query, Sse, UseGuards } from '@nestjs/common';
+import { AdminAuthGuard } from '../admin/admin-auth.guard';
 import { ParticipantRole, Prisma } from '@prisma/client';
 import { Observable } from 'rxjs';
 import { ExperimentService } from './experiment.service';
@@ -210,11 +211,13 @@ export class ExperimentController {
     );
   }
 
+  @UseGuards(AdminAuthGuard)
   @Get('session/:code/progress')
   getSessionProgress(@Param('code') code: string) {
     return this.experimentService.getSessionProgress(code.toUpperCase());
   }
 
+  @UseGuards(AdminAuthGuard)
   @Get('session/:code/tasks')
   getSessionTasks(@Param('code') code: string) {
     return this.experimentService.getSessionTasks(code.toUpperCase());
@@ -242,29 +245,31 @@ export class ExperimentController {
     return this.experimentService.saveTaskDraft(sessionCode, taskId, { ...body, mutationId: body.mutationId ?? key });
   }
 
+  @UseGuards(AdminAuthGuard)
   @Get('session/:code/tasks/:taskId/snapshots')
   getTaskSnapshots(@Param('code') code: string, @Param('taskId') taskId: string) {
     return this.experimentService.getTaskSnapshots(code.toUpperCase(), taskId);
   }
 
+  @UseGuards(AdminAuthGuard)
   @Post('session/:code/tasks/:taskId/restore-latest')
   restoreLatestSnapshot(@Param('code') code: string, @Param('taskId') taskId: string) {
     return this.experimentService.restoreLatestSnapshot(code.toUpperCase(), taskId);
   }
 
   @Post('session/:code/tasks/:taskId/view-a-info')
-  viewAInfo(@Param('code') code: string, @Param('taskId') taskId: string, @Headers('idempotency-key') key?: string) {
+  viewAInfo(@Param('code') code: string, @Param('taskId') taskId: string, @Headers('x-participant-id') participantId: string, @Headers('idempotency-key') key?: string) {
     const sessionCode = code.toUpperCase();
     return this.idem(key, 'view-a-info', `${sessionCode}:${taskId}`, () =>
-      this.experimentService.viewAInfo(sessionCode, taskId),
+      this.experimentService.viewAInfo(sessionCode, taskId, participantId),
     );
   }
 
   @Post('session/:code/tasks/:taskId/view-a-materials')
-  viewAMaterials(@Param('code') code: string, @Param('taskId') taskId: string, @Headers('idempotency-key') key?: string) {
+  viewAMaterials(@Param('code') code: string, @Param('taskId') taskId: string, @Headers('x-participant-id') participantId: string, @Headers('idempotency-key') key?: string) {
     const sessionCode = code.toUpperCase();
     return this.idem(key, 'view-a-materials', `${sessionCode}:${taskId}`, () =>
-      this.experimentService.viewAMaterials(sessionCode, taskId),
+      this.experimentService.viewAMaterials(sessionCode, taskId, participantId),
     );
   }
 
@@ -277,10 +282,10 @@ export class ExperimentController {
   }
 
   @Post('session/:code/tasks/:taskId/b-complete')
-  bCompleteTask(@Param('code') code: string, @Param('taskId') taskId: string, @Headers('idempotency-key') key?: string) {
+  bCompleteTask(@Param('code') code: string, @Param('taskId') taskId: string, @Headers('x-participant-id') participantId: string, @Headers('idempotency-key') key?: string) {
     const sessionCode = code.toUpperCase();
     return this.idem(key, 'b-complete', `${sessionCode}:${taskId}`, () =>
-      this.experimentService.bCompleteTask(sessionCode, taskId),
+      this.experimentService.bCompleteTask(sessionCode, taskId, participantId),
     );
   }
 

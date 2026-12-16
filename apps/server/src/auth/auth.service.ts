@@ -12,6 +12,8 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { aiProfile } from '../ai/flash';
+import { challenge, FinanceSubmission, storeFinance } from './finance';
+import { reviewVersion } from '../experiment/b-review';
 import { ExperimentAuditService } from '../recording/experiment-audit.service';
 import { ExperimentConditionAssignmentService } from '../experiment/experiment-condition-assignment.service';
 import {
@@ -105,7 +107,8 @@ export class AuthService {
     private readonly conditionAssignments: ExperimentConditionAssignmentService,
   ) {}
 
-  async login(phone: string) {
+  async login(phone: string, identity?: FinanceSubmission) {
+    if (!phone) throw new ForbiddenException('请输入手机号');
     const participant = await this.prisma.participant.findUnique({ where: { phone } });
     if (!participant) {
       throw new ForbiddenException('手机号未在被试名单中，请核对后重试');
@@ -135,6 +138,8 @@ export class AuthService {
         // Pairing is a short global admission queue. READ COMMITTED takes a fresh
         // snapshot after the lock; SERIALIZABLE waiters would retain a stale snapshot.
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('experiment-pairing-admission'))`;
+        const active = await tx.participant.findUnique({ where: { phone }, select: { id: true, isActive: true } });
+        if (!active?.isActive || active.id !== participant.id) throw new ForbiddenException('参与资格已变更');
         const existingSession = await tx.session.findFirst({
           where: {
             status: {
@@ -143,6 +148,7 @@ export class AuthService {
                 SessionStatus.MATCHED,
                 SessionStatus.IN_PROGRESS,
                 SessionStatus.COMPLETED,
+                SessionStatus.TERMINATED,
               ],
             },
             pairings: {
@@ -156,6 +162,7 @@ export class AuthService {
         });
 
         if (existingSession) {
+          if (existingSession.status === SessionStatus.TERMINATED) throw new ForbiddenException('本次实验已终止');
           const pairing = existingSession.pairings[0] ?? null;
           const role = pairing
             ? this.resolveAssignedRole(
@@ -183,6 +190,10 @@ export class AuthService {
           return { sessionCode: existingSession.code, role };
         }
 
+        const finance = await tx.financeConfig.findUnique({ where: { id: 'default' } });
+        if (finance?.enabled && !identity) {
+          return { identity: challenge(participant.id, { ...finance, fields: finance.fields as string[] }) };
+        }
         const waitingSession = await tx.session.findFirst({
           where: {
             status: SessionStatus.WAITING,
@@ -200,6 +211,7 @@ export class AuthService {
               runtimePhase: RuntimePhase.INSTRUCTION,
             },
           });
+          await storeFinance(tx, participant.id, session.id, phone, identity);
           await tx.pairing.create({ data: { sessionId: session.id, participantAId: participant.id } });
           await tx.participant.update({ where: { id: participant.id }, data: { role: null } });
           await tx.experimentEvent.create({
@@ -221,6 +233,7 @@ export class AuthService {
           });
         }
 
+        await storeFinance(tx, participant.id, waitingSession.id, phone, identity);
         const roleAssignmentSeed = this.generateSeed();
         const existingParticipantId = pairing.participantAId;
         const existingIsA = this.seedToBoolean(roleAssignmentSeed);
@@ -270,6 +283,7 @@ export class AuthService {
       { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 30000, timeout: 30000 },
     );
 
+    if (result.identity) return { ok: true, needsIdentity: true, identity: result.identity };
     return {
       ok: true,
       participantId: participant.id,
@@ -292,7 +306,14 @@ export class AuthService {
     const conditionAssignment = config?.activeExperimentMode === 'formal' && config.activeExperimentRunId
       ? await this.conditionAssignments.claimNextSlot(tx, config.activeExperimentRunId, sessionId, session.code)
       : null;
-    const experimentSnapshot = this.buildExperimentSnapshot(config, conditionAssignment);
+    const experimentSnapshot = {
+      ...this.buildExperimentSnapshot(config, conditionAssignment),
+      instructionVersion: 'meeting12_20261210',
+      taskFormVersion: 'meeting12_20261204_rev1216',
+      bTimingVersion: reviewVersion,
+      sideCorrectPoints: 0.5,
+      scoringRulesVersion: 'manual_20261216',
+    };
     if (experimentSnapshot.aiEnabled) {
       const ai = await tx.aiSettings.upsert({ where: { id: 'default' }, create: { id: 'default' }, update: {} });
       const profile = aiProfile(ai);

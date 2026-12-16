@@ -1,6 +1,8 @@
 'use client';
 
 import { persistDraft } from '@/lib/draft-sync';
+import { aText } from '@/content/meeting-1213';
+import { PerformanceText } from './performance-text';
 import type { CompanyData } from '@/lib/session-runtime';
 import { recordTimestampEvent } from '@/lib/timestamp-events';
 import type { ReactNode } from 'react';
@@ -19,6 +21,7 @@ type AEditorData = {
   materialClues?: MaterialClueRow[];
   noteTypes?: string[];
   handoffMemo?: string;
+  handoffMemoChoice?: '填写' | '本次不填写' | '';
 };
 
 type Props = {
@@ -34,7 +37,7 @@ type Props = {
 
 const MAX_EVIDENCE_LENGTH = 30;
 
-const noteTypeOptions = ['跨材料关联提示', '可信度说明', '核验建议', '模糊线索/需谨慎判断', '留空'] as const;
+const memoOptions = ['填写', '本次不填写'] as const;
 
 function buildMaterialNames(company?: CompanyData | null) {
   const names = (company?.materials ?? []).map((item) => item.displayName).filter(Boolean);
@@ -71,6 +74,7 @@ function normalizeData(value: unknown, company?: CompanyData | null) {
     })),
     noteTypes: Array.isArray(data.noteTypes) ? data.noteTypes : [],
     handoffMemo: data.handoffMemo ?? '',
+    handoffMemoChoice: data.handoffMemoChoice ?? (data.handoffMemo?.trim() ? '填写' : ''),
   };
 }
 
@@ -178,7 +182,9 @@ export function ATaskEditor({
       metrics: form.metrics,
       materialClues: form.materialClues,
       noteTypes: form.noteTypes,
-      handoffMemo: form.handoffMemo,
+      handoffMemoChoice: form.handoffMemoChoice,
+      handoffMemo: form.handoffMemoChoice === '本次不填写' ? '' : form.handoffMemo,
+      handoffMemoFilled: form.handoffMemoChoice !== '本次不填写' && !!form.handoffMemo.trim(),
     };
   }
 
@@ -259,16 +265,6 @@ export function ATaskEditor({
     touch();
   }
 
-  function toggleNoteType(type: string) {
-    setForm((prev) => ({
-      ...prev,
-      noteTypes: prev.noteTypes.includes(type)
-        ? prev.noteTypes.filter((item) => item !== type)
-        : [...prev.noteTypes, type],
-    }));
-    touch();
-  }
-
   const profile = company?.researchProfile;
   const alias = profile?.alias || company?.name || '';
 
@@ -280,10 +276,7 @@ export function ATaskEditor({
             <h2 className="text-center text-[22px] font-bold tracking-[0.02em]">A端任务表</h2>
             <div className="mt-6 space-y-1 text-[13px] leading-7 text-[#4e5969]">
               <div className="font-semibold text-[#1d2129]">填写说明</div>
-              <div>1. 仅依据给定材料填写，不要使用材料之外的知识进行推测。</div>
-              <div>2. A.1“基础数值摘录区”填写材料2中标记*的内容（该标记仅标识A.1需填写内容，无其他含义）；如确实找不到，填写“材料未包含”。</div>
-              <div>3. A.2“材料线索记录区”按材料顺序填写。每读完一份材料，判断是否发现与投资判断有关的机会线索或风险线索。</div>
-              <div>4. A.3“给B的总体交接备注”为可选项，用于填写跨材料关联提示、可信度说明、建议B优先核验事项，或尚未坐实但值得注意的线索。</div>
+              {aText.intro.map(line => <div key={line}>{line}</div>)}
             </div>
           </div>
 
@@ -311,14 +304,14 @@ export function ATaskEditor({
             <div>
               <h3 className="text-[16px] font-bold">二、A.1 基础数值摘录区</h3>
               <p className="mt-1 text-[13px] leading-6 text-[#4e5969]">
-                材料2中有若干指标，请填写标记*号的指标及其内容，如【指标：人数|内容：5人】。无需自行计算复杂指标，不要做正常/异常判断。
+                {aText.extract}
               </p>
             </div>
             <DocTable>
               <tbody>
                 <tr>
                   <Th className="w-[280px]">指标</Th>
-                  <Th>内容</Th>
+                  <Th>记录</Th>
                 </tr>
                 <tr>
                   <Td>
@@ -348,16 +341,16 @@ export function ATaskEditor({
             <div>
               <h3 className="text-[16px] font-bold">三、A.2 材料线索记录区</h3>
               <p className="mt-1 text-[13px] leading-6 text-[#4e5969]">
-                每份材料的机会线索和风险线索都需选择“有”或“未发现”。选择“有”后必须填写30字以内证据片段；选择“未发现”后系统自动记为“无”。未选择任何选项的，记为“未作答”。证据片段请复制或概括最能支持判断的关键词、短语或短句，不需要写分析理由。
+                {aText.clues}
               </p>
             </div>
             <DocTable minWidth="min-w-[980px]">
               <tbody>
                 <tr>
                   <Th className="w-[120px]">材料编号</Th>
-                  <Th className="w-[180px]">是否发现机会线索</Th>
+                  <Th className="w-[180px]">是否发现机会</Th>
                   <Th>证据片段（≤30字）</Th>
-                  <Th className="w-[180px]">是否发现风险线索</Th>
+                  <Th className="w-[180px]">是否发现风险</Th>
                   <Th>证据片段（≤30字）</Th>
                 </tr>
                 {form.materialClues.map((row, index) => (
@@ -437,9 +430,9 @@ export function ATaskEditor({
 
           <section className="space-y-3">
             <div>
-              <h3 className="text-[16px] font-bold">四、A.3 给B的总体交接备注</h3>
+              <h3 className="text-[16px] font-bold">{aText.memoTitle}</h3>
               <p className="mt-1 text-[13px] leading-6 text-[#4e5969]">
-                本栏为可选项。若你认为某些线索需要B特别核验、不同材料之间存在口径差异、某项风险或机会可能影响最终判断，可在此简要提醒B。没有特别需要提醒的内容选留空。
+                {aText.memo}
               </p>
             </div>
             <DocTable>
@@ -449,15 +442,15 @@ export function ATaskEditor({
                   <Th>填写内容</Th>
                 </tr>
                 <tr>
-                  <Td>备注类型（可多选）</Td>
+                  <Td>备注</Td>
                   <Td>
                     <div className="grid gap-2 md:grid-cols-2">
-                      {noteTypeOptions.map((option) => (
+                      {memoOptions.map((option) => (
                         <label key={option} className="flex items-center gap-2">
                           <input
-                            type="checkbox"
-                            checked={form.noteTypes.includes(option)}
-                            onChange={() => toggleNoteType(option)}
+                            type="radio" name="handoffMemoChoice"
+                            checked={form.handoffMemoChoice === option}
+                            onChange={() => { setForm(prev => ({ ...prev, handoffMemoChoice: option })); touch(); }}
                             disabled={disabled}
                           />
                           <span>{option}</span>
@@ -467,15 +460,15 @@ export function ATaskEditor({
                   </Td>
                 </tr>
                 <tr>
-                  <Td>总体交接备注</Td>
+                  <Td>给 B 的判断建议</Td>
                   <Td>
                     <textarea
-                      value={form.handoffMemo}
+                      value={form.handoffMemoChoice === '本次不填写' ? '' : form.handoffMemo}
                       onChange={(event) => {
-                        setForm((prev) => ({ ...prev, handoffMemo: event.target.value }));
+                        setForm((prev) => ({ ...prev, handoffMemoChoice: '填写', handoffMemo: event.target.value }));
                         touch();
                       }}
-                      disabled={disabled}
+                      disabled={disabled || form.handoffMemoChoice === '本次不填写'}
                       rows={6}
                       placeholder="没有特别需要提醒的内容，可保持留空。"
                       className="w-full resize-none border-none bg-transparent px-0 py-0 text-[13px] leading-7 outline-none focus:bg-[#fafbff] placeholder:text-[#b0b7c3] disabled:opacity-60"
@@ -485,30 +478,13 @@ export function ATaskEditor({
               </tbody>
             </DocTable>
             <p className="text-[12px] leading-6 text-[#86909c]">
-              提示：请优先完成 A.1 基础数值摘录区和 A.2 材料线索记录区；A.3 仅在你认为有必要提醒 B 时填写。
+              {aText.tip}
             </p>
           </section>
 
           <section className="space-y-3">
             <h3 className="text-[16px] font-bold">五、绩效说明</h3>
-            <div className="space-y-3 rounded-lg border border-[#dde1e7] bg-[#f8fafc] px-4 py-4 text-[13px] leading-7 text-[#4e5969]">
-              <div>
-                <div className="font-semibold text-[#1d2129]">你在任务1中的个人绩效，按照你实际处理并提交的各家公司任务结果累计计算，得分来自A.1和A.2。</div>
-                <p>A.1基础数值摘录中，同时填对指标名和记录可得分。</p>
-                <p>A.2材料线索记录中，每正确判断一份材料是否存在机会线索或风险线索可得分。选择“有”时，如果填写的证据片段能够支持对应的机会或风险，还可获得相应绩效分。</p>
-              </div>
-              <div>
-                <div className="font-semibold text-[#1d2129]">以下情形会扣除相应绩效分：</div>
-                <p>把材料中不存在的机会或风险标为“有”；</p>
-                <p>证据片段与所填机会或风险明显无关。</p>
-              </div>
-              <p>A.3总体交接备注不直接计入A的个人绩效，但会提供给B使用，因此可能通过影响B的任务结果进一步影响团队绩效。</p>
-              <div>
-                <div className="font-semibold text-[#1d2129]">团队绩效提醒</div>
-                <p>在每次任务1中，角色B提交的任务结果会按照不同规则分别用于计算团队绩效和B的个人绩效。注意，角色A的任务结果会提供给角色B使用，因此也可能通过影响角色B的最终任务结果而影响团队绩效。</p>
-                <p>角色B任务结果中用于计算团队绩效的内容及对应规则为：最终投资建议是否正确、重要机会和重要风险是否正确覆盖、普通机会和普通风险数量是否准确。如果公司存在重要风险，但角色B没有识别并填写，会扣除团队绩效分。</p>
-              </div>
-            </div>
+            <PerformanceText personal={aText.personal} />
           </section>
         </div>
       </div>

@@ -8,6 +8,8 @@ describe('ExperimentService feedback send context', () => {
       companyId: 'b-company-1',
       phase: ExperimentPhase.FORMAL,
       bSequenceIndex: 1,
+      aSubmittedAt: new Date(0), aUnlockedForBAt: new Date(0),
+      bReviewCompletedAt: new Date(300000), bCanSubmitAt: new Date(300000),
     };
     const prisma = {
       session: {
@@ -15,6 +17,9 @@ describe('ExperimentService feedback send context', () => {
           id: 'session-1',
           code: 'TEST01',
           currentPhase: ExperimentPhase.FORMAL,
+          runtimePhase: 'FORMAL_WORK',
+          status: 'IN_PROGRESS',
+          currentSegmentEnds: new Date(Date.now() + 60000),
           currentSegmentIndex: 1,
           tasks: [sourceTask],
           pairings: [
