@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode, useEffect, useRef, useState } from 'react';
+import { ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 type LayoutMode = 'split' | 'task' | 'ai' | 'sidebar';
 
@@ -9,6 +9,7 @@ type Props = {
   sidebarTitle?: string;
   onSidebarCapture?: () => void;
   taskPane: ReactNode;
+  onTaskVisibleChange?: (visible: boolean) => void;
   aiPane: ReactNode;
   taskTitle: string;
   aiTitle: string;
@@ -21,6 +22,7 @@ export function WorkbenchLayout({
   sidebarTitle = '材料区',
   onSidebarCapture,
   taskPane,
+  onTaskVisibleChange,
   aiPane,
   taskTitle,
   aiTitle,
@@ -140,6 +142,9 @@ export function WorkbenchLayout({
 
   const showSidebar = mode === 'split' || mode === 'sidebar';
   const showTask = mode === 'split' || mode === 'task';
+  useLayoutEffect(() => {
+    onTaskVisibleChange?.(showTask);
+  }, [showTask, onTaskVisibleChange]);
   const showAi = aiEnabled && (mode === 'split' || mode === 'ai');
 
   const saveBtnClass =

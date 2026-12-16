@@ -1,3 +1,4 @@
+import { answerTiming } from '../recording/side-timing';
 import {
   BadRequestException,
   Injectable,
@@ -1752,6 +1753,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     planId: string,
     participantId: string,
     answer: string,
+    timing?: unknown,
   ) {
     const synced = await this.syncRuntime(sessionCode);
     const pairing = synced.session.pairings[0];
@@ -1771,13 +1773,14 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     });
 
     if (!existing) {
+      const payload = { answer, ...answerTiming(timing) } as Prisma.InputJsonValue;
       await this.prisma.sideTaskExposureLog.create({
         data: {
           sessionId: synced.session.id,
           participantId,
           sideTaskPlanId: planId,
           eventType: 'side_task_answered',
-          payload: { answer } as Prisma.InputJsonValue,
+          payload,
         },
       });
       await this.audit.record({
@@ -1787,7 +1790,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         eventType: 'side_task_answered',
         phase: synced.session.currentPhase ?? null,
         segmentIndex: synced.session.currentSegmentIndex,
-        payload: { answer } as Prisma.InputJsonValue,
+        payload,
       });
     }
 

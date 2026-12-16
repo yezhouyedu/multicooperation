@@ -166,10 +166,50 @@ async function main() {
   await api(`${taskUrl}/snapshots`,undefined,401);
   await api(`${prefix}/progress`,undefined,401);
   await api(`${taskUrl}/draft`,{role:'B',section:'feedback',participantId:b,payload:{}},400);
+  const scope = { sessionId: session.id, segmentIndex: 3 };
+  const plans = await db.sideTaskPlan.findMany({where:scope,orderBy:{queueOrder:'asc'},take:3});
+  assert.equal(plans.length,3);
+  await db.sideTaskPlan.updateMany({where:scope,data:{scheduledAt:at(500000)}});
+  await db.sideTaskPlan.updateMany({where:{id:{in:plans.slice(0,2).map(p=>p.id)}},data:{scheduledAt:at(-1000)}});
   await page.goto(web+'/workspace/b');
   await page.getByText(/本公司还需工作/).first().waitFor();
   await page.getByText('测试材料正文-B').first().waitFor();
   await page.screenshot({path:path.join(root,'before.png')});
+  const show = i => page.getByText(`任务2题目 #${plans[i].queueOrder}`,{exact:true}).waitFor({timeout:6000});
+  const select = i => page.getByText(`#${plans[i].queueOrder}`,{exact:true}).click({timeout:6000});
+  const answer = () => page.locator('[data-tutorial-anchor=sidetask-option]').click({timeout:6000});
+  await page.locator('[data-tutorial-anchor=sidetask-toggle]').click();
+  await show(0);
+  await select(1);
+  await show(1);
+  await select(0);
+  await show(0);
+  let dropped = 0;
+  await page.route(`**/sidetask/${plans[2].id}/exposure`,route=>{
+    if(route.request().method()==='POST' && route.request().postDataJSON().eventType==='side_task_opened'){
+      dropped++;
+      return route.abort();
+    }
+    return route.continue();
+  });
+  await db.sideTaskPlan.update({where:{id:plans[2].id},data:{scheduledAt:at(-500)}});
+  exp.emitRuntimeInvalidated(code);
+  await page.getByText(`#${plans[2].queueOrder}`,{exact:true}).waitFor({timeout:10000});
+  await answer();
+  await show(1);
+  await answer();
+  await show(2);
+  await page.waitForTimeout(150);
+  await Promise.all([page.waitForResponse(r=>r.url().endsWith(`/${plans[2].id}/answer`) && r.request().method()==='POST' && r.ok()),answer()]);
+  assert.equal(dropped,1);
+  const details = await db.sideTaskExposureLog.findMany({where:{participantId:b,eventType:'side_task_answered'}});
+  assert.equal(details.length,3);
+  for(const [i,p] of plans.entries()){
+    const payload = details.find(d=>d.sideTaskPlanId===p.id).payload;
+    assert.equal(payload.viewCount,i===2?1:2);
+    assert(payload.cumulativeViewDurationMs>=payload.reactionTimeMsV2);
+    if(i===2) assert(payload.reactionTimeMsV2>=100);
+  }
   await page.goto('about:blank');
   await segment(3,-180500,1019500,null);
   await db.session.update({where:{id:session.id},data:{currentSegmentStarts:at(-180500),currentSegmentEnds:at(1019500)}});
@@ -202,10 +242,21 @@ async function main() {
   console.log('Admin, both instruction/preview pages, B countdown, gates, first-view events, snapshot before draft, duplicate submit and reassignment passed');
   const job = await app.get(ExportService).createExportJob({sessionCodes:[code],includeIncompleteSessions:true});
   assert.equal(job.job.status,'completed');
+  const csv=fs.readFileSync(path.join(job.job.outputDir,'analysis','07_任务2作答.csv'),'utf8');
+  assert.equal(csv.split('\n').filter(line=>line.includes('item_v2')).length,3);
+  assert(csv.includes('reactionTimeMsV2'));
   const files = fs.readdirSync(job.job.outputDir,{recursive:true}).filter(f=>/\.jsonl?$/.test(f));
-  let verified=0;
+  let verified=0, timed=0;
   for(const file of files) {
     const raw=fs.readFileSync(path.join(job.job.outputDir,file),'utf8');
+    if(file.endsWith('side_responses.jsonl')) for(const line of raw.split(/\r?\n/).filter(Boolean)){
+      const row=JSON.parse(line);
+      if(row.participantId!==b || !row.answeredAt) continue;
+      const saved=details.find(d=>d.sideTaskPlanId===row.planId).payload;
+      assert.equal(row.reactionTimeMsV2,saved.reactionTimeMsV2);
+      assert.equal(row.reactionTimeMs,row.reactionTimeMsV2);
+      timed++;
+    }
     assert(!/TEST-PRIVATE|NOT_AN_ID|ciphertext|FINANCE_IDENTITY_KEY/.test(raw));
     if(file.endsWith('company_metadata.json')) {
       const m=JSON.parse(raw);
@@ -218,6 +269,8 @@ async function main() {
     }
   }
   assert(verified);
+  assert.equal(timed,3);
+  console.log('Side timing: revisit, live arrival, auto-advance, dropped opening, 3 answers and JSONL/CSV passed');
   await finance('records',{action:'delete',ids,password},400);
   await finance('records',{action:'delete',ids:[ids[0]],password,confirm:'确认删除'});
   assert.equal(await db.financeIdentity.count(),start[3]+1);

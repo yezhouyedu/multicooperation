@@ -318,12 +318,12 @@ export class ExperimentController {
   answerSideTask(
     @Param('code') code: string,
     @Param('planId') planId: string,
-    @Body() body: { participantId: string; answer: string },
+    @Body() body: { participantId: string; answer: string; timing?: unknown },
     @Headers('idempotency-key') key?: string,
   ) {
     const sessionCode = code.toUpperCase();
     return this.idem(key, 'side-task-answer', `${sessionCode}:${planId}:${body.participantId}`, () =>
-      this.experimentService.answerSideTask(sessionCode, planId, body.participantId, body.answer),
+      this.experimentService.answerSideTask(sessionCode, planId, body.participantId, body.answer, body.timing),
     );
   }
 

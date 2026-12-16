@@ -6,6 +6,7 @@ import { WorkbenchLayout } from '@/components/workbench-layout';
 import { idempotencyHeaders } from '@/lib/idempotency';
 import { RuntimeState } from '@/lib/session-runtime';
 import { recordTimestampEvent } from '@/lib/timestamp-events';
+import { useSideTiming } from '@/lib/side-timing';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 const serverBaseUrl = process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001';
@@ -273,14 +274,19 @@ export function SideTaskStrip({
 
   // Auto-select first unanswered when opening
   useEffect(() => {
-    if (expanded && !selectedPlanId && pendingItems.length > 0) {
+    if (expanded && !effectiveQueue.some(i => i.planId === selectedPlanId) && pendingItems.length > 0) {
       setSelectedPlanId(pendingItems[0].planId);
     }
-  }, [expanded, selectedPlanId, pendingItems]);
+  }, [expanded, selectedPlanId, pendingItems, effectiveQueue]);
 
   const selectedItem = effectiveQueue.find((i) => i.planId === selectedPlanId) ?? null;
+  const [taskVisible, setTaskVisible] = useState(true);
+  const finishAnswer = useSideTiming(serverBaseUrl, sessionCode, participantId,
+    expanded && taskVisible && phase === 'formal' && selectedItem && !selectedItem.answered &&
+    selectedItem.planId !== practiceDemoPlanId ? selectedItem.planId : null);
 
   async function answerSideTask(planId: string, answer: string) {
+    const timing = phase === 'formal' ? finishAnswer(planId) : undefined;
     // Optimistic update
     setOptimisticAnswers((prev) => ({ ...prev, [planId]: answer }));
     window.dispatchEvent(
@@ -326,7 +332,8 @@ export function SideTaskStrip({
         headers: idempotencyHeaders(`side-task-answer:${sessionCode}:${participantId}:${planId}`, {
           'Content-Type': 'application/json',
         }),
-        body: JSON.stringify({ participantId, answer }),
+        body: JSON.stringify({ participantId, answer, timing }),
+        keepalive: true,
       });
     } catch {
       // Server will reconcile via SSE
@@ -340,7 +347,7 @@ export function SideTaskStrip({
     );
     // Report opened exposure
     if (participantId) {
-      const firstPlanId = sideTaskQueue[0]?.planId ?? null;
+      const firstPlanId = phase === 'formal' ? pendingItems[0]?.planId ?? null : null;
       void recordTimestampEvent({
         sessionCode,
         participantId,
@@ -361,14 +368,6 @@ export function SideTaskStrip({
         segmentIndex,
         payload: { activityKind: 'open' },
       });
-      // Report all currently visible items as opened
-      for (const item of sideTaskQueue) {
-        void fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/sidetask/${item.planId}/exposure`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ participantId, eventType: 'side_task_opened' }),
-        }).catch(() => {});
-      }
     }
   }
 
@@ -555,6 +554,7 @@ export function SideTaskStrip({
                 sidebar={sidebar}
                 sidebarTitle="任务2队列"
                 taskPane={taskPane}
+                onTaskVisibleChange={setTaskVisible}
                 aiPane={
                   participantId ? (
                     <AiChatPanel

@@ -1,3 +1,4 @@
+import { sideTiming } from './side-timing';
 import {
   BadRequestException,
   Injectable,
@@ -117,7 +118,7 @@ export class ExportService {
       const counts = await analysis.write(outputDir);
       await this.storage.writeJson(join(outputDir, 'manifest.json'), {
         schemaVersion: 2,
-        analysis: { schemaVersion: 1, counts, dictionary: 'analysis/字段字典.md' },
+        analysis: { schemaVersion: 2, counts, dictionary: 'analysis/字段字典.md' },
         exportId,
         exportedAt: startedAt.toISOString(),
         appVersion: process.env.APP_VERSION || null,
@@ -745,10 +746,6 @@ export class ExportService {
         const answered = logs.find(
           (log) => log.eventType === 'side_task_answered',
         );
-        const opened = this.sideTaskOpenedForAnswer(
-          logs,
-          answered?.eventAt ?? null,
-        );
         const shown = logs.find(
           (log) => log.eventType === 'side_task_released',
         );
@@ -800,16 +797,12 @@ export class ExportService {
             shown?.eventAt?.toISOString() ??
             plan.releasedAt?.toISOString() ??
             null,
-          openedAt: opened?.eventAt?.toISOString() ?? null,
+          ...sideTiming(logs, answered, shown),
           notifiedAt: notified?.eventAt?.toISOString() ?? null,
           answeredAt: answered?.eventAt?.toISOString() ?? null,
           selectedAnswer,
           selectedOptionKey,
           isCorrect,
-          reactionTimeMs:
-            answered && opened
-              ? answered.eventAt.getTime() - opened.eventAt.getTime()
-              : null,
           archivedAtSegmentEnd: plan.isArchivedAtSegmentEnd,
         };
       });
@@ -1374,8 +1367,8 @@ export class ExportService {
       tables.add('side', { ...base, ...row,
         points: typeof value !== 'number' || (row.answeredAt ? row.isCorrect === null : !row.shownAt) ? null : row.isCorrect ? value : 0,
       });
-      if (row.answeredAt && (!row.openedAt || row.isCorrect === null))
-        flag('side_answer_incomplete', '作答缺打开时间或正误', row.planId);
+      if (row.answeredAt && (row.reactionTimeMs === null || row.isCorrect === null))
+        flag('side_answer_incomplete', '作答缺反应时或正误', row.planId);
     }
     for (const visit of ts.sideSwitches) tables.add('switches', { ...base, ...visit, ...this.parseObject(visit.restart) });
     const requests = new Map<string, typeof messages>();
@@ -2340,17 +2333,6 @@ export class ExportService {
     return selectedAnswer === 'A' || selectedAnswer === 'B'
       ? selectedAnswer
       : null;
-  }
-
-  private sideTaskOpenedForAnswer(
-    logs: Array<{ eventType: string; eventAt: Date }>,
-    answeredAt: Date | null,
-  ) {
-    const openedLogs = logs.filter(
-      (log) => log.eventType === 'side_task_opened',
-    );
-    if (!answeredAt) return openedLogs[0] ?? null;
-    return openedLogs.filter((log) => log.eventAt <= answeredAt).at(-1) ?? null;
   }
 
   private normalizeExportAttachments(value: Prisma.JsonValue | null) {

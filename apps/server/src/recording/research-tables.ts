@@ -94,8 +94,12 @@ export const schema = {
     eventChain: '事件链', directAiFlag: '直接涉及AI', questionVariantId: '问题变体', evidenceSpan: '证据片段',
     distractorType: '干扰项类型', spilloverRiskFlag: '溢出标记', spilloverRiskNote: '溢出备注', difficulty: '难度', version: '题库版本',
     scheduledAt: '计划时刻', releasedAt: '计划释放', releaseEventAt: '个人释放事件', shownAt: '释放代理，非实际阅读',
-    notifiedAt: '通知', openedAt: '对应打开', answeredAt: '作答', selectedOptionKey: '所选选项', selectedAnswer: '原始答案',
-    goldAnswer: '正确选项', isCorrect: '正误；未答空', reactionTimeMs: '作答减对应打开', archivedAtSegmentEnd: '段末归档',
+    notifiedAt: '通知', openedAt: 'v2 末次详情展示（客户端）；v1 面板打开（服务器）', answeredAt: '服务器记录作答', selectedOptionKey: '所选选项', selectedAnswer: '原始答案',
+    goldAnswer: '正确选项', isCorrect: '正误；未答空', reactionTimeMs: '兼容列，先分版本，禁止混算', archivedAtSegmentEnd: '段末归档',
+    reactionTimeVersion: 'item_v2 逐题；panel_v1 旧面板；无证据空',
+    firstViewedAt: '客户端首次展示题干', lastViewedAt: '客户端末次展示题干', clientAnsweredAt: '客户端点击答案',
+    viewCount: '本题可见访问次数', cumulativeViewDurationMs: '累计可见毫秒，未答仅计已结束访问',
+    reactionTimeMsV2: '末次连续可见至点击的毫秒数', arrivalToAnswerMs: '个人释放至作答（服务器毫秒，含等待）',
     points: '按冻结分值折算；无分值或未释放未答为空',
   }),
   ai: table('08_AI交互', [...participantKey, 'requestId'], {
@@ -156,7 +160,7 @@ export class ResearchTables {
     const dir = join(root, 'analysis');
     await mkdir(dir, { recursive: true });
     const counts: Record<string, number> = {};
-    const dictionary = ['# 科研分析表 v1', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
+    const dictionary = ['# 科研分析表 v2', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
     for (const [id, { name, fields, key }] of Object.entries(schema)) {
       const lines = this.data.get(id as keyof typeof schema)?.lines ?? [];
       counts[name] = lines.length;

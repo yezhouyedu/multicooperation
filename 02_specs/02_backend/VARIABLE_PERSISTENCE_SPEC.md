@@ -111,7 +111,7 @@ A0-A8 的实际 AI、提醒、叙事与指导语暴露必须和 session 快照�
 ### 4.3 任务2
 
 - session 共享计划、题目、队列顺序、`scheduledAt`、`releasedAt` 和段末归档。
-- A/B 各自的提醒、打开、作答、正确率、反应时与任务2 AI。
+- A/B 各自的提醒、打开、作答、正确率、反应时与任务2 AI。`SideTaskExposureLog` 按人按题记录 `side_task_opened` 和未答离开的 `side_task_view_ended`。`side_task_answered.payload` 同存答案与 `item_v2` 快照，打开事件迟到也按快照导出 `reactionTimeMsV2`；旧面板 `panel_v1` 不回填。
 - continuous / batch 只改变提醒频率，不改变后台题目实际到达节奏。
 - 测试轮真实任务2为 0；`practice_demo_sidetask` 只作为教学行为，不进入正式任务2变量。
 
