@@ -1,0 +1,175 @@
+import { mkdir, readFile, writeFile } from 'fs/promises';
+import { join, resolve } from 'path';
+
+const team = { sessionCode: '场次代码，文本', experimentCondition: '配对条件 A0-A8；历史可空' };
+const person = { ...team, participantId: '参与者 ID，文本', role: '场内角色 A/B' };
+const segment = { workSegment: '正式工作段 1/2/3', segmentIndex: '运行段号 1/3/5' };
+const task = { taskAssignmentId: '场内公司任务 ID', companyId: '公司 ID', companyCode: '材料代码' };
+const times = {
+  mainMs: '工作时间减任务2访问并集，非专注时间', sideMs: '任务2访问并集与工作窗口交集',
+  totalExcludedMs: '窗口内违规、断线、退出并集', validMainMs: '扣除异常后的任务1时间', validSideMs: '扣除异常后的任务2时间',
+};
+const company = {
+  ...person, ...task, workSegment: '本角色实际首次开始段，未知留空', enteredAt: '本角色开始', exitedAt: '本角色提交或冻结',
+  submittedAt: '本角色实际提交，空为未提交', wallMs: '自然经过', workMs: '工作段内经过', nonWorkMs: '自然减工作',
+  validTotalMs: '工作减异常并集', ...times, switchVisitCount: '关联任务2访问次数', aiWaitCount: '关联AI请求窗口数',
+  fields: '本角色原始答卷 JSON，含草稿，不代表已提交', crossUpgradeBoundaryFlag: '是否跨升级边界',
+};
+const gate = {
+  bTimingVersion: '公司计时规则版本', bEffectiveWorkMs: '正式工作段内复核时间，不扣违规',
+  bPausedDurationMs: '达标前非工作时间', bReviewRemainingSeconds: '剩余秒数向上取整',
+  bReviewThresholdAt: '累计满300秒', bReviewSegmentIndex: '达标运行段号', bCorrectedCanSubmitAt: '达标与A提交取较晚',
+  bEarlyViewFlag: '任一查看早于校正门槛', bEarlySubmitFlag: '提交早于校正门槛',
+  bInfoDelayFromGateMs: '看线索相对门槛的工作时差', bMaterialsDelayFromGateMs: '看材料相对门槛的工作时差',
+  bSubmitDelayFromGateMs: '提交相对门槛的工作时差', bEffectiveMsAtInfo: '看线索时累计工作',
+  bEffectiveMsAtMaterials: '看材料时累计工作', bEffectiveMsAtSubmit: '提交时累计工作',
+};
+const assignment = {
+  aSubmittedAt: 'A实际提交', bAssignedAt: 'B接手，持久化或分配日志', bViewedAInfoAt: 'B首次看线索',
+  bViewedAMaterialsAt: 'B首次看A材料', bCompletedAt: 'B实际提交', bCanSubmitAt: '数据库原始门槛',
+  bAOriginalMaterialsVisibleMs: 'A原材料可见时长，不等于阅读', bAOriginalMaterialsVisibleQualityFlags: '可见时长质量标记 JSON',
+};
+const treatment = {
+  experimentMode: '运行模式', experimentRunId: '随机化批次 ID', aiEnabled: 'AI条件开关', aiCondition: '分配的AI条件',
+  aiConfigVersion: '冻结AI配置版本', sideDispatchMode: '任务2派发模式', narrativeGroup: '叙事组',
+  themeOrder: '主题顺序 JSON', upgradeCohort: '升级组', instructionVersion: '指导语版本', taskFormVersion: '答卷版本',
+  bTimingVersion: '配对计时版本', scoringRulesVersion: '评分规则版本，非自动评分', sideCorrectPoints: '每题正确分值',
+};
+const participantKey = ['sessionCode', 'participantId'];
+const companyKey = [...participantKey, 'taskAssignmentId'];
+function table(name: string, key: string[], fields: Record<string, string>) {
+  return { name: name + '.csv', key, fields };
+}
+export const schema = {
+  teams: table('01_团队信息', ['sessionCode'], {
+    ...team, sessionId: '数据库场次 ID', status: '场次状态', createdAt: '场次创建', completedAt: '完成局最后更新',
+    participantAId: 'A ID', participantBId: 'B ID', pairComplete: '双方账号仍有关联，非交卷标志',
+    unlinkedAiMessages: '无法关联到场内成员的AI消息条数，不计个人表', ...treatment,
+    sessionDataUsable: '行为与平台初筛，不等于有效样本', hasAnyParticipantConnectionLoss: '任一人断线',
+    hasAnyParticipantFormalDropout: '任一人正式退出', requiresPlatformReview: '平台中断需复核',
+  }),
+  participants: table('02_参与者信息', participantKey, {
+    ...person, phone: '登记手机号，按文本导入', partnerParticipantId: '搭档 ID', ...treatment,
+    practiceQuizAttempted: '是否作答测试题', practiceQuizPassed: '曾明确通过；未答或不可判空',
+    companyCountTouched: '正式触达公司数', companyCountCompleted: '正式提交公司数', viewedAInfoCount: 'B查看线索公司数',
+    viewedAMaterialsCount: 'B查看材料公司数', plannedCount: '正式任务2计划数', releasedCount: '有释放依据数',
+    answeredCount: '已作答数', correctCount: '正确数', accuracy: '正确/已答，无作答为空',
+    mainAiRequestCount: '任务1用户请求数', sideAiRequestCount: '任务2用户请求数', basicRequestCount: '基础请求数',
+    advancedRequestCount: '高级请求数', eligibleWorkMs: '正式工作段总时间', validEligibleWorkMs: '扣除异常后总时间',
+    validMainTimeMs: '有效任务1时间', validSideTimeMs: '有效任务2时间', validSideTimeShare: '有效任务2/有效工作',
+    switchVisitCount: '任务2访问数', switchTransitionCount: '进入与返回次数和', medianRestartDelayMs: '返回重启时差中位数',
+    aiWaitCount: '正式请求窗口数', sideDuringAIWaitCount: '等待有任务2事件数', mainDuringAIWaitCount: '等待有主线事件数',
+    idleDuringAIWaitCount: '等待未见两类事件数', medianReturnDelayAfterAIResponseMs: 'AI结束至主线活动中位数',
+    segmentSurveySubmittedCount: '已提交段问卷数', postSurveySubmitted: '末问卷是否提交',
+    paymentPhoneConfirmed: '是否确认手机号', qualityFlags: '个人质量标记 JSON',
+  }),
+  segments: table('03_工作段表现', [...participantKey, 'workSegment'], {
+    ...person, ...segment, aiLevel: '段AI水平', themeLabel: '段主题', instructionTextId: '指导语代码',
+    openedAt: '指导页打开', completedAt: '继续点击', viewDurationSeconds: '指导页停留秒',
+    startedAt: '工作开始', plannedEndsAt: '计划结束', actualCompletedAt: '实际完成记录', endedAt: '计算截止',
+    endTimeSource: '截止来源', durationMs: '原始工作时长', validDurationMs: '工作减异常并集', ...times,
+    disconnectExcludedMs: '断线交集', postDropoutExcludedMs: '退出交集', invalidBehaviorExcludedMs: '违规并集交集',
+    companiesStarted: '本段开始公司数', companiesSubmitted: '本段提交公司数', plannedCount: '计划题数',
+    answeredCount: '已答题数', correctCount: '正确数', accuracy: '正确/已答', aiRequestCount: '本段用户请求数',
+    responseState: '本段后问卷状态',
+  }),
+  a: table('04_A任务表现', companyKey, {
+    ...company, sequenceIndex: '公司顺序', aDeadlineAt: 'A截止', aAiLevelAtWindow: 'A窗口AI水平',
+    handoffMemoChoice: '交接备注选择', handoffMemoFilled: '有无交接备注',
+  }),
+  b: table('05_B任务表现', companyKey, {
+    ...company, ...assignment, ...gate, bSequenceIndex: 'B接手序号', bAssignmentPath: '分配路径',
+    bPreAAiLevel: 'A交卷前B的AI水平', bPostAAiLevel: 'A交卷后B的AI水平',
+    assessmentLength: '去首尾空白后长度', assessmentOver120: '是否超过120', assessmentMentionsDecision: '是否含投资二字，非评分',
+    rawFeedbackDraft: '反馈草稿 JSON', feedbackSendContext: '反馈上下文 JSON',
+  }),
+  collaboration: table('06_团队协作', ['sessionCode', 'taskAssignmentId'], {
+    ...team, ...task, participantAId: 'A ID', participantBId: 'B ID', aTouched: 'A有任务记录', bTouched: 'B有任务记录',
+    aWorkSegment: 'A首次工作段', bWorkSegment: 'B首次工作段', ...assignment, ...gate,
+    bothSubmitted: '双方均已提交', handoffDelayMs: 'B接手减A提交，自然时差，可为负',
+  }),
+  side: table('07_任务2作答', [...participantKey, 'planId'], {
+    ...person, ...segment, planId: '共享计划 ID', itemId: '题库 ID', itemCode: '题号', itemWorkSegment: '题库段',
+    queueOrder: '顺序', batchNo: '批号', poolType: '题池', narrativeCategory: '叙事大类', narrativeSubtype: '叙事子类',
+    eventChain: '事件链', directAiFlag: '直接涉及AI', questionVariantId: '问题变体', evidenceSpan: '证据片段',
+    distractorType: '干扰项类型', spilloverRiskFlag: '溢出标记', spilloverRiskNote: '溢出备注', difficulty: '难度', version: '题库版本',
+    scheduledAt: '计划时刻', releasedAt: '计划释放', releaseEventAt: '个人释放事件', shownAt: '释放代理，非实际阅读',
+    notifiedAt: '通知', openedAt: '对应打开', answeredAt: '作答', selectedOptionKey: '所选选项', selectedAnswer: '原始答案',
+    goldAnswer: '正确选项', isCorrect: '正误；未答空', reactionTimeMs: '作答减对应打开', archivedAtSegmentEnd: '段末归档',
+    points: '按冻结分值折算；无分值或未释放未答为空',
+  }),
+  ai: table('08_AI交互', [...participantKey, 'requestId'], {
+    ...person, ...segment, requestId: '请求 ID', phase: '运行阶段，未知保留', contextType: 'main/side',
+    taskAssignmentId: '任务1关联', sideTaskPlanId: '任务2关联', aiLevel: '实际水平', provider: '供应商',
+    aiConfigVersion: 'AI配置版本', requestedModel: '请求模型', responseModel: '实际返回模型', modelVersion: '原记录模型',
+    thinkingEnabled: '思考开关', reasoningEffort: '思考强度', reasoningTokens: '推理token', promptTokens: '输入token',
+    completionTokens: '输出token', startedAt: '请求开始', endedAt: '等待结束', providerStatus: '供应商状态',
+    latencyMs: '服务端总耗时', firstContentLatencyMs: '首正文延迟', firstVisibleLatencyMs: '客户端首可见延迟',
+    renderLatencyMs: '客户端渲染耗时', durationMs: '等待自然时长', eligibleDurationMs: '等待与正式段交集',
+    sideDuringAIWait: '等待有任务2事件', mainDuringAIWait: '等待有主线事件', idleDuringAIWait: '等待未见两类事件',
+    firstMainActivityAfterResponseAt: '响应后主线活动', returnDelayAfterAIResponseMs: '响应后返回时差',
+    userCount: '用户消息条数', assistantCount: '回复条数', question: '首条用户正文', response: '首条回复正文',
+  }),
+  switches: table('09_任务切换', [...participantKey, 'switchId'], {
+    ...person, ...segment, switchId: '进入事件 ID', taskAssignmentId: '关联公司任务', sideTaskPlanId: '关联计划',
+    enteredAt: '进入任务2', returnedAt: '返回主线', closedBy: '闭合依据', durationMs: '工作段内访问',
+    totalExcludedMs: '访问内异常并集', validDurationMs: '有效访问', firstMainActivityAt: '返回后主线活动', delayMs: '重启时差',
+  }),
+  surveys: table('10_问卷回答', [...participantKey, 'segmentIndex', 'attemptNo', 'itemCode'], {
+    ...person, segmentIndex: '0测试/2、4、6段后/99末问卷', attemptNo: '本阶段提交序号，未交为0',
+    responseState: 'submitted/draft_only/never_started', templateId: '模板 ID', templateVersion: '提交时版本',
+    templateItemsSource: '题面依据', itemCode: '题号，无内容阶段以空题号占位', displayed: '提交时列为展示题；未知为空',
+    prompt: '冻结题面', answer: '提交值，复合值为JSON', draftAnswer: '仅草稿值', submittedAt: '提交时间',
+    correctCount: '本次测试正确数', passCount: '当次通过线', passed: '当次是否通过',
+  }),
+  quality: table('11_数据质量', [...participantKey, 'flag', 'reference'], {
+    ...person, flag: '复核代码', reference: '任务/请求/阶段等定位键', detail: '复核说明，不自动剔除',
+  }),
+};
+
+function cell(value: unknown) {
+  if (value == null) return '';
+  if (typeof value === 'boolean') return value ? '1' : '0';
+  if (typeof value === 'number') return String(value);
+  let text = value instanceof Date ? value.toISOString() : typeof value === 'string' ? value : JSON.stringify(value);
+  if (/^(?:\s*[=+\-@]|[\t\r\n])/.test(text)) text = "'" + text;
+  return `"${text.replace(/"/g, '""')}"`;
+}
+
+export class ResearchTables {
+  private readonly data = new Map<keyof typeof schema, { lines: string[]; keys: Set<string> }>();
+
+  add(id: keyof typeof schema, row: Record<string, unknown>) {
+    const { key, fields, name } = schema[id];
+    const group = this.data.get(id) ?? { lines: [] as string[], keys: new Set<string>() };
+    const identity = JSON.stringify(key.map(k => row[k] ?? null));
+    if (group.keys.has(identity)) {
+      if (id === 'quality') return;
+      throw new Error(`Duplicate research key: ${name}`);
+    }
+    group.keys.add(identity);
+    group.lines.push(Object.keys(fields).map(k => cell(row[k])).join(','));
+    this.data.set(id, group);
+  }
+
+  async write(root: string) {
+    const dir = join(root, 'analysis');
+    await mkdir(dir, { recursive: true });
+    const counts: Record<string, number> = {};
+    const dictionary = ['# 科研分析表 v1', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
+    for (const [id, { name, fields, key }] of Object.entries(schema)) {
+      const lines = this.data.get(id as keyof typeof schema)?.lines ?? [];
+      counts[name] = lines.length;
+      await writeFile(join(dir, name), '\uFEFF' + [Object.keys(fields).join(','), ...lines, ''].join('\r\n'));
+      dictionary.push('', `## ${name} (${lines.length} 行)`, '', `唯一键：${key.join(' + ')}`, '', '|字段|含义|', '|---|---|',
+        ...Object.entries(fields).map(([k,v]) => `|${k}|${v}|`));
+    }
+    await writeFile(join(dir, '字段字典.md'), dictionary.join('\n') + '\n');
+    const rootDir = resolve(__dirname, __dirname.includes('dist') ? '../../../../..' : '../../../..');
+    const manual = await readFile(join(rootDir, '02_specs/04_pre_deploy/数据库文件夹手册.md'), 'utf8');
+    const guide = manual.match(/<!-- analysis-guide-start -->([\s\S]*?)<!-- analysis-guide-end -->/)?.[1];
+    if (!guide) throw new Error('Missing research export guide');
+    await writeFile(join(dir, '分析入门.md'), guide.trim() + '\n');
+    return counts;
+  }
+}

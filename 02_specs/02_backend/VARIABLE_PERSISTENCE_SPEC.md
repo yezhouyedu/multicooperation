@@ -1,5 +1,9 @@
 # VARIABLE_PERSISTENCE_SPEC.md
 
+## 2026-12-16 晚：导出与题面追溯
+
+仅新增测试提交时 `QuestionnaireResponse.answers.templateItems`，存判题所用模板，不把答案键写入参与者进度或事件。旧局无快照时标明 `current_template_not_historical` 或 `missing`，不重判。正式问卷取提交时 `answers.items`。无表迁移；分析包与质量标记在导出时生成，不写回实验事实。详见[数据库文件夹手册](../04_pre_deploy/数据库文件夹手册.md)。
+
 > 更新时间：2026-08-10
 > 本文档定义当前已经落地的实验必要变量保存层。流程以 `APP_FLOW.md` 为准，A0-A8 条件分配以 `实验条件与区组随机方案.md` 为准，线上质量以 `线上实验质量与行为监测方案.md` 为准，导出结构以 `数据库文件夹手册.md` 为准。
 

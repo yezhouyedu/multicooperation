@@ -338,7 +338,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
           templateId: template.id,
           phase: ExperimentPhase.PRACTICE,
           segmentIndex: 0,
-          answers: payload,
+          answers: { ...payload, templateItems: template.items as Prisma.InputJsonValue },
         },
       });
 

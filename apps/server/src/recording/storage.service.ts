@@ -7,7 +7,7 @@ import { storageRoot } from '../storage-paths';
 
 type ZipEntry = {
   relativePath: string;
-  data: Buffer;
+  size: number;
   crc32: number;
   offset: number;
 };
@@ -113,13 +113,13 @@ export class StorageService {
       const localHeader = this.buildLocalFileHeader(relativePath, data.length, crc32);
       output.write(localHeader);
       output.write(data);
-      entries.push({ relativePath, data, crc32, offset });
+      entries.push({ relativePath, size: data.length, crc32, offset });
       offset += localHeader.length + data.length;
     }
 
     const centralStart = offset;
     for (const entry of entries) {
-      const header = this.buildCentralDirectoryHeader(entry.relativePath, entry.data.length, entry.crc32, entry.offset);
+      const header = this.buildCentralDirectoryHeader(entry.relativePath, entry.size, entry.crc32, entry.offset);
       output.write(header);
       offset += header.length;
     }
