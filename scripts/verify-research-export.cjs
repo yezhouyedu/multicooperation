@@ -90,7 +90,7 @@ async function run(){
   const zip=await JSZip.loadAsync(fs.readFileSync(job.archivePath),{checkCRC32:true});
   const json=async name=>JSON.parse(await zip.file(name).async('string'));
   const manifest=await json('manifest.json');
-  assert.equal(manifest.analysis.schemaVersion,3);
+  assert.equal(manifest.analysis.schemaVersion,4);
   assert.equal(manifest.aiConfigs.archived.length,1);
   assert.deepEqual(manifest.aiConfigs.missing,[]);
   const configPath=`ai_config/${manifest.aiConfigs.archived[0]}`;
@@ -155,6 +155,33 @@ async function run(){
     const anchored=times();
     s.experimentEvents=s.experimentEvents.filter(e=>e.eventType!=='main_area_returned');
     const open=times();
+    assert.deepEqual([initial,anchored].map(t=>t.sideSwitches[0].restart?.delayMs),[2000,2000]);
+    assert.deepEqual([initial,anchored].map(t=>t.aiWaitWindows[0].returnDelayAfterAIResponseMs),[3000,3000]);
+    assert.deepEqual([initial,open].map(t=>t.sideSwitches[0].durationMs),[7000,9000]);
+    assert.equal(initial.aiWaitWindows[0].sidePanelOverlapMs,6000);
+    assert.equal(open.sideSwitches[0].restart,null);
+    const entered=s.experimentEvents.find(e=>e.eventType==='side_area_entered');
+    const first=s.tasks.find(t=>t.id===entered.taskAssignmentId);
+    const second=s.tasks.find(t=>t.phase==='FORMAL' && t.id!==first.id);
+    first.aSubmittedAt=at(5);
+    second.aStartedAt=at(6);
+    second.aSubmittedAt=at(30);
+    entered.taskAssignmentId=null;
+    s.experimentEvents.push({...entered,id:'close',eventType:'main_area_returned',serverTime:at(10)});
+    const split=times();
+    assert.equal(split.companyTimelines.find(t=>t.taskAssignmentId===first.id).sideMs,2000);
+    assert.equal(split.companyTimelines.find(t=>t.taskAssignmentId===second.id).sideMs,4000);
+    assert.equal(split.sideSwitches[0].unassignedMs,1000);
+    assert(split.qualityFlags.includes('side_assignment_inferred'));
+    second.aStartedAt=at(4);
+    assert(times().qualityFlags.includes('side_assignment_ambiguous'));
+    s.experimentEvents.push({...entered,id:'reopen',serverTime:at(7)});
+    const legacy=times().sideSwitches;
+    assert.deepEqual(legacy.map(r=>r.durationMs),[4000,3000]);
+    assert.equal(legacy[0].returnedAt,null);
+    assert.equal(legacy[1].closeEventId,'close');
+    assert(csv['11'].some(r=>r.flag==='unassigned_ai'));
+    assert.equal(zip.file(/\/ai_messages\.jsonl$/).length,18);
     console.log('Synthetic audit (ms)',{
       restart:[initial,anchored].map(t=>t.sideSwitches[0].restart?.delayMs),
       afterAI:[initial,anchored].map(t=>t.aiWaitWindows[0].returnDelayAfterAIResponseMs),

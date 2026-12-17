@@ -197,7 +197,7 @@ describe('online integrity state machine', () => {
       sideTaskExposureLog: { create: jest.fn().mockRejectedValue(uniqueConflict) },
     };
     const service = new ExperimentService(prisma as never, {} as never);
-    jest.spyOn(service as any, 'syncRuntime').mockResolvedValue({ session: { id: 'session-1' } });
+    jest.spyOn(service as any, 'syncRuntime').mockResolvedValue({ session: { id: 'session-1', pairings: [{ participantAId: 'participant-1' }] } });
 
     await expect(service.recordSideTaskExposure(
       'SESSION',

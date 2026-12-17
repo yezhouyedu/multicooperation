@@ -155,7 +155,15 @@ async function ui(input) {
   });
   const visible = page.waitForResponse(r => r.url().endsWith('/ai/first-visible') && r.request().method() === 'POST', { timeout: 12000 }).catch(() => null);
   await field.fill(input.message);
+  if(mode==='browser-covered') await page.addStyleTag({content:'body::after{content:"";position:fixed;inset:0;background:white;z-index:2147483647}'});
   await field.press('Enter');
+  if(mode==='browser-covered'){
+    await page.locator('[data-ai-stream]').waitFor();
+    await page.waitForTimeout(700);
+    const covered=await db.aiMessageLog.findFirstOrThrow({where:{participantId:input.participantId,messageRole:'user'}});
+    assert.equal(covered.firstVisibleLatencyMs,null);
+    await page.addStyleTag({content:'body::after{display:none!important}'});
+  }
   const response = await visible;
   if (!response) {
     await page.screenshot({ path: path.join(root, 'visibility-check.png') });
@@ -210,11 +218,17 @@ async function main() {
       if (errors.length) throw Error('Stopping load');
     }
   }
+  if(mode==='mock') await db.taskAssignment.updateMany({
+    where:{id:{in:users.filter(u=>u.role==='B' && u.contextType==='main').map(u=>u.taskAssignmentId)}},
+    data:{bSequenceIndex:null,bAssignedAt:null},
+  });
   const report = await new ExportService(db, storage).createExportJob({ sessionCodes: users.map(u => u.sessionCode), includeIncompleteSessions:true });
   assert.equal(report.job.status, 'completed');
   if(mode==='mock') {
     const csv=fs.readFileSync(path.join(report.job.outputDir,'analysis','08_AI交互.csv'),'utf8');
     assert.equal(csv.split('admin_only_v2').length-1,calls);
+    const quality=fs.readFileSync(path.join(report.job.outputDir,'analysis','11_数据质量.csv'),'utf8');
+    assert.equal(quality.split('unassigned_ai').length-1,users.filter(u=>u.role==='B' && u.contextType==='main').length);
     for(const row of rows) assert(csv.includes(row.systemPromptHash));
   }
   const files = fs.readdirSync(report.job.outputDir, { recursive: true }).filter(f => /\.jsonl?$/.test(f));
@@ -225,7 +239,7 @@ async function main() {
     if (file.endsWith('.jsonl')) {
       for (const line of raw.split('\n').filter(Boolean)) {
         const obj = JSON.parse(line);
-        if (obj.messageRole === 'assistant') {
+        if (file.endsWith('ai_messages.jsonl') && obj.messageRole === 'assistant') {
           assert.equal(obj.aiConfigVersion, profile.id);
           assert.notEqual(obj.firstContentLatencyMs, null);
           answers++;
@@ -240,7 +254,7 @@ async function main() {
   }
   console.log({ calls, peak, files: files.length, answers, windows, archive: path.basename(report.job.archivePath) });
   assert.equal(windows, mode.startsWith('browser') ? 1 : calls);
-  assert.ok(answers >= windows);
+  assert.equal(answers,windows);
 }
 main().catch(e => { console.error(e.message.slice(0, 250), e.stack?.split('\n').find(s => s.includes('verify-flash.cjs'))); process.exitCode = 1; })
   .finally(async () => {

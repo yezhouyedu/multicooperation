@@ -7,6 +7,15 @@ const visit = { reactionTimeVersion: 'item_v2', firstViewedAt: new Date(5000).to
   lastViewedAt: new Date(6000).toISOString(), viewCount: 2, cumulativeViewDurationMs: 300 };
 const click = { ...visit, clientAnsweredAt: visit.lastViewedAt, reactionTimeMsV2: 0 };
 
+it('flags storage loss or a changed visit origin without replacing click timing', () => {
+  const answer = event('side_task_answered', 400, answerTiming(click));
+  expect(sideTiming([event('side_task_opened', 200, {...visit,firstViewedAt:visit.lastViewedAt})],answer))
+    .toMatchObject({viewContinuityRisk:true,reactionTimeMsV2:0});
+  expect(sideTiming([],event('side_task_answered',400,answerTiming({...click,storageUnavailable:true}))))
+    .toMatchObject({viewContinuityRisk:true});
+  expect(sideTiming([open]).viewContinuityRisk).toBeNull();
+});
+
 it('keeps zero and uses the click snapshot despite missing or late opens and client clock skew', () => {
   const answer = event('side_task_answered', 400, answerTiming(click));
   expect(sideTiming([event('side_task_opened', 450, visit)], answer, release)).toMatchObject({

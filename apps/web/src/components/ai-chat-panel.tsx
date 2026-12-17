@@ -516,25 +516,32 @@ export function AiChatPanel({
     };
     const measure = (received: number) => {
       const list = messageListRef.current;
-      if (!list || !requestId || document.hidden) return;
+      if (!list || !requestId) return;
       // A stream can start with a Markdown delimiter, or React may still be
       // committing a long answer. Never count a placeholder as visible text.
       const sample = () => {
-        if (!list.isConnected || document.hidden) return;
+        if (!list.isConnected || performance.now() - sent >= 3600000) return;
+        const later = () => { window.setTimeout(sample, 250); };
+        if (document.hidden) return later();
         const last = list.querySelector<HTMLElement>(`[data-ai-stream="${assistantMessageId}"]`);
         if (!last?.textContent?.trim()) {
           if (performance.now() - received < 5000) requestAnimationFrame(sample);
+          else if (last) later();
           return;
         }
         const box = last.getBoundingClientRect();
         const view = list.getBoundingClientRect();
-        if (!box.width || !box.height || box.top >= Math.min(innerHeight, view.bottom) || box.bottom <= Math.max(0, view.top)) return;
+        const left = Math.max(0, view.left, box.left), right = Math.min(innerWidth, view.right, box.right);
+        const top = Math.max(0, view.top, box.top), bottom = Math.min(innerHeight, view.bottom, box.bottom);
+        if (right <= left || bottom <= top ||
+            !last.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) return later();
         const now = performance.now();
-        void fetch(`${serverBaseUrl}/ai/first-visible`, {
+        const report = () => fetch(`${serverBaseUrl}/ai/first-visible`, {
           method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ requestId, sessionCode, participantId,
             firstVisibleLatencyMs: Math.round(now - sent), renderLatencyMs: Math.round(now - received) }),
-        }).catch(() => undefined);
+        }).then(r => r.ok).catch(() => false);
+        void report().then(ok => { if (!ok) window.setTimeout(report, 1000); });
       };
       requestAnimationFrame(() => requestAnimationFrame(sample));
     };

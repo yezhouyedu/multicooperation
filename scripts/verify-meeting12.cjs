@@ -196,11 +196,41 @@ async function main() {
     const switches=await db.experimentEvent.findMany({where:{participantId:b,eventType:{in:['side_area_entered','main_area_returned']}}});
     console.log('Esc audit',switches.map(s=>[s.eventType,!!s.taskAssignmentId,!!s.companyId]));
     await toggle.click();
-    await page.route(`**/sidetask/${plans[0].id}/answer`,r=>r.fulfill({status:503,headers:{'access-control-allow-origin':'*'}}));
+    assert.equal(switches.length,2);
+    assert(switches.every(s=>s.taskAssignmentId===t.id && s.companyId && s.payload.visitId===switches[0].payload.visitId));
+    assert.equal(switches.find(s=>s.eventType==='main_area_returned').payload.source,'escape');
+    const attempts=[];
+    let failing=true;
+    await page.route(`**/sidetask/${plans[0].id}/answer`,r=>{
+      if(r.request().method()!=='POST') return r.continue();
+      attempts.push([r.request().headers()['idempotency-key'],r.request().postData()]);
+      return failing ? r.fulfill({status:503,headers:{'access-control-allow-origin':'*'}}) : r.continue();
+    });
     await page.locator('[data-tutorial-anchor=sidetask-option]').click();
-    await page.waitForTimeout(800);
+    await page.getByText(/未确认保存/).waitFor({timeout:8000});
     const savedAnswers=await db.sideTaskExposureLog.count({where:{participantId:b,eventType:'side_task_answered'}});
-    console.log('Simulated answer failure', {savedAnswers, uiAnswered:(await page.locator('.side-panel-shell').innerText()).includes('已处理 (1)')});
+    assert.equal(savedAnswers,0);
+    assert(!(await page.locator('.side-panel-shell').innerText()).includes('已处理 (1)'));
+    failing=false;
+    const originalAnswer=exp.answerSideTask.bind(exp);
+    let failOnce=true;
+    exp.answerSideTask=(...args)=>{
+      if(failOnce){failOnce=false;throw Error('Injected server failure before transaction');}
+      return originalAnswer(...args);
+    };
+    await Promise.all([page.waitForResponse(r=>r.url().endsWith(`/${plans[0].id}/answer`) && r.request().method()==='POST' && r.ok()),page.reload()]);
+    exp.answerSideTask=originalAnswer;
+    assert.equal(attempts.length,5);
+    assert.equal(new Set(attempts.map(a=>JSON.stringify(a))).size,1);
+    const saved=await db.sideTaskExposureLog.findFirstOrThrow({where:{participantId:b,eventType:'side_task_answered'}});
+    assert.equal(saved.payload.reactionTimeMsV2,JSON.parse(attempts[0][1]).timing.reactionTimeMsV2);
+    const item=await db.sideTaskItem.findUniqueOrThrow({where:{id:plans[1].itemId}});
+    const replies=await Promise.all([item.optionA,item.optionB].map(answer=>exp.answerSideTask(code,plans[1].id,b,answer)));
+    assert.equal(replies[0].answer,replies[1].answer);
+    for(const model of [db.sideTaskExposureLog,db.experimentEvent])
+      assert.equal(await model.count({where:{participantId:b,eventType:'side_task_answered'}}),2);
+    await assert.rejects(exp.answerSideTask(code,plans[2].id,b,item.optionA));
+    console.log('503, reload, immutable click, concurrent answers and unreleased plan PASS');
     return;
   }
   const show = i => page.getByText(`任务2题目 #${plans[i].queueOrder}`,{exact:true}).waitFor({timeout:6000});

@@ -1757,45 +1757,52 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
   ) {
     const synced = await this.syncRuntime(sessionCode);
     const pairing = synced.session.pairings[0];
-    await this.assertRoleCanContinue(synced.session.id, this.resolveParticipantRole(pairing, participantId));
+    if (!participantId || ![pairing?.participantAId, pairing?.participantBId].includes(participantId))
+      throw new BadRequestException('参与者不属于当前实验');
     const plan = await this.prisma.sideTaskPlan.findUnique({
       where: { id: planId },
-      select: { id: true, sessionId: true },
+      include: { item: { select: { optionA: true, optionB: true } } },
     });
     if (!plan || plan.sessionId !== synced.session.id) {
       throw new NotFoundException('任务2题目不存在');
     }
 
     // Check if already answered by this participant (idempotent per participant).
-    const existing = await this.prisma.sideTaskExposureLog.findFirst({
+    const readAnswer = () => this.prisma.sideTaskExposureLog.findFirst({
       where: { sideTaskPlanId: planId, participantId, eventType: 'side_task_answered' },
-      select: { id: true },
+      orderBy: { eventAt: 'asc' }, select: { payload: true },
     });
-
-    if (!existing) {
-      const payload = { answer, ...answerTiming(timing) } as Prisma.InputJsonValue;
-      await this.prisma.sideTaskExposureLog.create({
-        data: {
-          sessionId: synced.session.id,
-          participantId,
-          sideTaskPlanId: planId,
-          eventType: 'side_task_answered',
-          payload,
-        },
-      });
-      await this.audit.record({
-        sessionId: synced.session.id,
-        participantId,
-        sideTaskPlanId: planId,
-        eventType: 'side_task_answered',
-        phase: synced.session.currentPhase ?? null,
-        segmentIndex: synced.session.currentSegmentIndex,
-        payload,
-      });
+    const replay = (row: { payload: Prisma.JsonValue }) =>
+      ({ ok: true, duplicate: true, answer: (row.payload as Prisma.JsonObject)?.answer });
+    const existing = await readAnswer();
+    if (existing) return replay(existing);
+    const role = this.resolveParticipantRole(pairing, participantId);
+    await this.assertRoleCanContinue(synced.session.id, role);
+    const now = new Date();
+    if (synced.session.runtimePhase !== RuntimePhase.FORMAL_WORK ||
+        !synced.session.currentSegmentEnds || synced.session.currentSegmentEnds <= now ||
+        plan.segmentIndex !== synced.session.currentSegmentIndex || plan.isArchivedAtSegmentEnd ||
+        !plan.scheduledAt || plan.scheduledAt > now || ![plan.item.optionA, plan.item.optionB].includes(answer))
+      throw new BadRequestException('题目不在可作答范围或选项无效');
+    const data = { sessionId: synced.session.id, participantId, sideTaskPlanId: planId,
+      eventType: 'side_task_answered', payload: { answer, ...answerTiming(timing) } as Prisma.InputJsonValue };
+    try {
+      await this.prisma.$transaction([
+        this.prisma.sideTaskExposureLog.create({ data: { ...data, eventAt: now,
+          deduplicationKey: `side-task-answer:${participantId}:${planId}` } }),
+        this.prisma.experimentEvent.create({ data: { ...data, role, serverTime: now,
+          phase: ExperimentPhase.FORMAL, segmentIndex: plan.segmentIndex } }),
+      ]);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const saved = await readAnswer();
+        if (saved) return replay(saved);
+      }
+      throw error;
     }
 
     this.emitRuntimeInvalidated(sessionCode);
-    return { ok: true };
+    return { ok: true, answer };
   }
 
   async recordSideTaskExposure(
@@ -1805,7 +1812,12 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     eventType: string,
     payload?: Record<string, unknown>,
   ) {
+    if (!['side_task_released', 'side_task_notified', 'side_task_opened', 'side_task_view_ended'].includes(eventType))
+      throw new BadRequestException('无效的任务2展示事件');
     const synced = await this.syncRuntime(sessionCode);
+    const pairing = synced.session.pairings[0];
+    if (!participantId || ![pairing?.participantAId, pairing?.participantBId].includes(participantId))
+      throw new BadRequestException('参与者不属于当前实验');
     const plan = await this.prisma.sideTaskPlan.findUnique({
       where: { id: planId },
       select: { id: true, sessionId: true, releasedAt: true },
@@ -1818,8 +1830,8 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
 
     // For side_task_released: update plan.releasedAt (idempotent)
     if (eventType === 'side_task_released' && !plan.releasedAt) {
-      await this.prisma.sideTaskPlan.update({
-        where: { id: planId },
+      await this.prisma.sideTaskPlan.updateMany({
+        where: { id: planId, releasedAt: null },
         data: { releasedAt: now },
       });
     }

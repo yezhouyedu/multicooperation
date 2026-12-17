@@ -154,7 +154,7 @@ export class ExportService {
       const counts = await analysis.write(outputDir);
       await this.storage.writeJson(join(outputDir, 'manifest.json'), {
         schemaVersion: 2,
-        analysis: { schemaVersion: 3, counts, dictionary: 'analysis/字段字典.md' },
+        analysis: { schemaVersion: 4, counts, dictionary: 'analysis/字段字典.md' },
         aiConfigs: await this.archivePrompts(outputDir, sessions),
         exportId,
         exportedAt: startedAt.toISOString(),
@@ -711,6 +711,8 @@ export class ExportService {
     participantId: string,
   ) {
     const sideDir = join(participantDir, 'side_tasks');
+    await this.storage.writeJsonl(join(participantDir, 'ai_messages.jsonl'),
+      this.buildAiRows(session, participantId, {}));
     await this.writeSidePlan(sideDir, session, participantId, false);
     await this.writeSidePlan(join(participantDir, 'practice_round'), session, participantId, true);
     await this.storage.writeJsonl(
@@ -809,6 +811,8 @@ export class ExportService {
           scheduledAt: plan.scheduledAt?.toISOString() ?? null,
           releasedAt: plan.releasedAt?.toISOString() ?? null,
           releaseEventAt: shown?.eventAt?.toISOString() ?? null,
+          releaseSource: shown ? 'personal' : plan.releasedAt ? 'shared_only' : 'missing',
+          answerRecordCount: logs.filter(l => l.eventType === 'side_task_answered').length,
           poolType: plan.item.poolType,
           eventArchetype: plan.item.eventArchetype,
           eventChain: plan.item.eventChain,
@@ -855,7 +859,7 @@ export class ExportService {
     session: SessionExportRecord,
     participantId: string,
     filter: {
-      contextType: string;
+      contextType?: string;
       companyId?: string;
       taskAssignmentId?: string;
       segmentIndex?: number;
@@ -863,7 +867,7 @@ export class ExportService {
   ) {
     return session.aiMessages
       .filter((message) => message.participantId === participantId)
-      .filter((message) => message.contextType === filter.contextType)
+      .filter((message) => !filter.contextType || message.contextType === filter.contextType)
       .filter((message) =>
         filter.companyId ? message.companyId === filter.companyId : true,
       )
@@ -878,6 +882,7 @@ export class ExportService {
           : true,
       )
       .map((message) => ({
+        messageId: message.id,
         requestId: message.requestId,
         messageRole: message.messageRole,
         createdAt: message.createdAt.toISOString(),
@@ -1222,6 +1227,7 @@ export class ExportService {
     );
     const summarize = (phase: 'FORMAL' | 'PRACTICE' | 'ALL') => {
       const participantTasks = tasks.filter(t => phase === 'ALL' || t.phase === phase);
+      const reviews = role === 'B' ? participantTasks.map(t => this.reviewTiming(session, t)) : [];
       const aiRows = messages.filter(m => phase === 'ALL' || this.messagePhase(m) === phase);
       const sideRows = phase === 'ALL' ? [...practiceSide, ...formalSide] : phase === 'FORMAL' ? formalSide : practiceSide;
       return {
@@ -1233,6 +1239,8 @@ export class ExportService {
           viewedAMaterialsCount: role === 'B' ? participantTasks.filter(t => t.bViewedAMaterialsAt).length : 0,
           meanTimeToViewASeconds: role === 'B' ? this.meanTimeToViewA(participantTasks) : null,
           meanBSubmitDelaySeconds: role === 'B' ? this.meanBSubmitDelay(participantTasks) : null,
+          meanBInfoDelayFromGateMs: this.meanNumber(reviews.map(r => r?.bInfoDelayFromGateMs).filter((v): v is number => v != null)),
+          meanBSubmitDelayFromGateMs: this.meanNumber(reviews.map(r => r?.bSubmitDelayFromGateMs).filter((v): v is number => v != null)),
         },
         ai: {
           mainAiRequestCount: aiRows.filter(m => m.contextType === 'main' && m.messageRole === 'user').length,
@@ -1248,6 +1256,7 @@ export class ExportService {
           answeredCount: sideRows.filter(row => row.answeredAt).length,
           correctCount: sideRows.filter(row => row.isCorrect === true).length,
           accuracy: this.accuracy(sideRows),
+          ...this.sideEvidence(sideRows),
         },
       };
     };
@@ -1255,7 +1264,7 @@ export class ExportService {
     const quiz = session.questionnaireAnswers.filter(row => row.participantId === participantId && row.phase === 'PRACTICE')
       .map(row => this.parseObject(row.answers).passed);
     return {
-      schemaVersion: 3,
+      schemaVersion: 4,
       ...formal,
       byPhase: { FORMAL: formal, PRACTICE: summarize('PRACTICE'), ALL: summarize('ALL') },
       participantId,
@@ -1392,6 +1401,7 @@ export class ExportService {
           +time >= Date.parse(segment.startedAt) && +time <= Date.parse(segment.endedAt)).length,
         plannedCount: rows.length, answeredCount: rows.filter(r => r.answeredAt).length,
         correctCount: rows.filter(r => r.isCorrect).length, accuracy: this.accuracy(rows),
+        ...this.sideEvidence(rows),
         aiRequestCount: messages.filter(m => m.messageRole === 'user' && this.messagePhase(m) === 'FORMAL'
           && m.segmentIndex === segment.segmentIndex).length,
         responseState: Object.values(v.questionnaire.responseStateByStage)[i],
@@ -1408,6 +1418,12 @@ export class ExportService {
       });
       if (row.answeredAt && (row.reactionTimeMs === null || row.isCorrect === null))
         flag('side_answer_incomplete', '作答缺反应时或正误', row.planId);
+      if (row.viewContinuityRisk) flag('side_view_continuity', '累计展示记录可能不连续', row.planId);
+      if (row.answerRecordCount > 1) flag('side_answer_duplicate', '同题多条答案，核验原始记录', row.planId);
+      const clicks = session.experimentEvents.filter(e => e.participantId === participantId &&
+        e.sideTaskPlanId === row.planId && e.eventType === 'side_activity' && this.payloadString(e.payload,'activityKind') === 'answer');
+      if (clicks.length && !row.answeredAt) flag('side_answer_unconfirmed', '有点击无入库答案，不补交', row.planId);
+      if (clicks.length > 1) flag('side_multiple_clicks', '多次点击，按入库答案核查', row.planId);
     }
     for (const visit of ts.sideSwitches) tables.add('switches', { ...base, ...visit, ...this.parseObject(visit.restart) });
     const requests = new Map<string, typeof messages>();
@@ -1422,6 +1438,11 @@ export class ExportService {
       const [user] = users, [reply] = replies;
       const first = user ?? rows[0];
       const wait = ts.aiWaitWindows.find(w => w.requestId === requestId);
+      if (rows.some(m => m.contextType === 'main' && !session.tasks.some(t =>
+        t.id === m.taskAssignmentId && t.companyId === m.companyId && this.taskTouchesParticipant(t, role))))
+        flag('unassigned_ai', '公司目录无法完整关联，查个人 ai_messages.jsonl', requestId);
+      if (reply && !reply.errorMessage && this.aiMeasurements(reply).aiConfigVersion && user?.firstVisibleLatencyMs == null)
+        flag('ai_first_visible_missing', '未确认首可见，不按零处理', requestId);
       tables.add('ai', {
         ...base, ...first, ...this.aiMeasurements(reply ?? first),
         workSegment: this.workSegmentFromSegmentIndex(first.segmentIndex),
@@ -2692,7 +2713,14 @@ export class ExportService {
         event.eventType === 'main_area_returned',
     );
     const sideSwitches: Array<Record<string, unknown>> = [];
-    const visits: Array<{ start: number; end: number; taskId: string | null; companyId: string | null }> = [];
+    const visits: Array<{ start: number; end: number }> = [];
+    const assigned: Array<{ start: number; end: number; taskId: string; switchId: string }> = [];
+    const windows = session.tasks.filter(t => t.phase === 'FORMAL' && this.taskTouchesParticipant(t, role))
+      .flatMap(t => {
+        const start = role === 'A' ? t.aStartedAt : this.bAssignedAtDate(session, t.id);
+        const end = (role === 'A' ? t.aSubmittedAt : t.bCompletedAt) ?? t.frozenAt;
+        return start && end && end > start ? [{ start: +start, end: +end, id: t.id }] : [];
+      });
     const qualityFlags = new Set<string>();
     const mainlineActivities = events
       .filter(
@@ -2713,25 +2741,60 @@ export class ExportService {
         anchorEventId: this.payloadString(event.payload, 'anchorEventId'),
       }));
 
-    for (const event of sideEvents) {
+    const used = new Set<string>();
+    const seen = new Set<string>();
+    for (const [index, event] of sideEvents.entries()) {
       if (event.eventType !== 'side_area_entered') continue;
       const segmentInterval = this.findIntervalForTime(workIntervals, +event.serverTime);
-      if (!segmentInterval) {
+      if (!segmentInterval || (event.segmentIndex != null && event.segmentIndex !== segmentInterval.segmentIndex)) {
         qualityFlags.add('side_outside_work');
         continue;
       }
-      const returned = sideEvents.find(
-        (candidate) =>
-          candidate.eventType === 'main_area_returned' &&
-          candidate.serverTime > event.serverTime &&
-          +candidate.serverTime <= segmentInterval.end &&
-          (!event.taskAssignmentId ||
-            candidate.taskAssignmentId === event.taskAssignmentId),
-      );
+      const visitId = this.payloadString(event.payload, 'visitId');
+      if (visitId && seen.has(visitId)) { qualityFlags.add('duplicate_visit_id'); continue; }
+      if (visitId) seen.add(visitId);
+      if (visitId && sideEvents.slice(0,index).some(e => e.eventType === 'main_area_returned' &&
+        this.payloadString(e.payload, 'visitId') === visitId)) {
+        qualityFlags.add('side_close_before_entry');
+        continue;
+      }
+      const following = sideEvents.slice(index + 1).filter(e =>
+        e.segmentIndex === event.segmentIndex && +e.serverTime <= segmentInterval.end);
+      const next = following.find(e => e.eventType === 'side_area_entered' &&
+        (!visitId || this.payloadString(e.payload, 'visitId') !== visitId));
+      const returned = following.find(e => e.eventType === 'main_area_returned' && !used.has(e.id) &&
+        this.payloadString(e.payload, 'visitId') === visitId &&
+        (visitId || ((!next || e.serverTime < next.serverTime) &&
+          (!event.taskAssignmentId || !e.taskAssignmentId || e.taskAssignmentId === event.taskAssignmentId))));
+      if (returned) used.add(returned.id);
       if (!returned) qualityFlags.add('unclosed_side_interval');
-      const endTime =
-        Math.min(returned?.serverTime.getTime() ?? Infinity, segmentInterval.end);
-      visits.push({ start: +event.serverTime, end: endTime, taskId: event.taskAssignmentId, companyId: event.companyId });
+      const main = mainlineActivities.find(a => a.segmentIndex === event.segmentIndex && Date.parse(a.at) > +event.serverTime);
+      const endTime = returned ? +returned.serverTime :
+        Math.min(next?.serverTime.getTime() ?? Infinity, main ? Date.parse(main.at) : Infinity, segmentInterval.end);
+      const source = returned ? this.payloadString(returned.payload, 'source') ?? 'return_event'
+        : endTime === next?.serverTime.getTime() ? 'next_entry_cutoff'
+        : main && endTime === Date.parse(main.at) ? 'main_activity_cutoff' : 'segment_or_export_cutoff';
+      const explicit = !!returned && !['pagehide', 'unmount'].includes(source);
+      visits.push({ start: +event.serverTime, end: endTime });
+      // Split at every assignment boundary. Waiting and ambiguous portions never count twice.
+      const bounds = [+event.serverTime, ...windows.flatMap(w => [w.start, w.end])
+        .filter(x => x > +event.serverTime && x < endTime).sort((a,b) => a-b), endTime];
+      const taskIds = new Set<string>();
+      let unassignedMs = 0;
+      for (let i = 1; i < bounds.length; i++) {
+        const start = bounds[i-1], end = bounds[i];
+        if (end <= start) continue;
+        const matches = windows.filter(w => w.start <= start && w.end >= end);
+        if (matches.length !== 1) {
+          unassignedMs += end - start;
+          qualityFlags.add(matches.length ? 'side_assignment_ambiguous' : 'side_without_company_window');
+          continue;
+        }
+        const taskId = matches[0].id;
+        assigned.push({ start, end, taskId, switchId: event.id });
+        taskIds.add(taskId);
+      }
+      if (!event.taskAssignmentId && taskIds.size) qualityFlags.add('side_assignment_inferred');
       const durationMs = this.overlapMany(
         event.serverTime.getTime(),
         endTime,
@@ -2761,37 +2824,30 @@ export class ExportService {
         workIntervals,
         exclusions.total,
       );
-      const restartActivity = returned
-        ? (mainlineActivities.find(
-            (activity) =>
-              activity.anchorType === 'side_return' &&
-              (!activity.anchorEventId ||
-                activity.anchorEventId === returned.id) &&
-              new Date(activity.at).getTime() >= returned.serverTime.getTime(),
-          ) ??
-          mainlineActivities.find(
-            (activity) =>
-              new Date(activity.at).getTime() >= returned.serverTime.getTime(),
-          ))
-        : null;
+      const targets = windows.filter(w => w.start <= endTime && endTime < w.end);
+      const target = returned?.taskAssignmentId ?? (targets.length === 1 ? targets[0].id : event.taskAssignmentId);
+      const restartActivity = explicit && target ? mainlineActivities.find(a =>
+        a.segmentIndex === event.segmentIndex && Date.parse(a.at) >= endTime &&
+        Date.parse(a.at) <= segmentInterval.end && (!next || Date.parse(a.at) < +next.serverTime) &&
+        a.taskAssignmentId === target) : null;
       sideSwitches.push({
         switchId: event.id,
+        visitId, closeEventId: returned?.id ?? null, intervalEndAt: new Date(endTime).toISOString(),
+        assignedTaskIds: [...taskIds], unassignedMs, firstMainEventId: restartActivity?.eventId ?? null,
         companyId: event.companyId,
         taskAssignmentId: event.taskAssignmentId,
         sideTaskPlanId: event.sideTaskPlanId,
         workSegment: this.workSegmentFromSegmentIndex(event.segmentIndex),
         segmentIndex: event.segmentIndex,
         enteredAt: event.serverTime.toISOString(),
-        returnedAt: returned?.serverTime.toISOString() ?? null,
+        returnedAt: explicit ? returned!.serverTime.toISOString() : null,
         durationMs,
         invalidBehaviorExcludedMs,
         disconnectExcludedMs,
         postDropoutExcludedMs,
         totalExcludedMs,
         validDurationMs: Math.max(durationMs - totalExcludedMs, 0),
-        closedBy: returned
-          ? (this.payloadString(returned.payload, 'source') ?? 'return_event')
-          : 'segment_or_export_cutoff',
+        closedBy: source,
         restart:
           restartActivity && returned
             ? {
@@ -2805,9 +2861,11 @@ export class ExportService {
               }
             : null,
       });
-      if (returned && !restartActivity)
+      if (explicit && !restartActivity)
         qualityFlags.add('main_activity_missing_after_side_return');
     }
+    if (sideEvents.some(e => e.eventType === 'main_area_returned' && !used.has(e.id)))
+      qualityFlags.add('unmatched_side_close');
 
     const mergedVisits = this.mergeTimeIntervals(visits);
     const totalSideTimeMs = excludedForWork(mergedVisits);
@@ -2847,6 +2905,8 @@ export class ExportService {
       events,
       mainlineActivities,
       workIntervals,
+      mergedVisits,
+      windows,
       qualityFlags,
     );
     const restartDelays = sideSwitches
@@ -2870,8 +2930,8 @@ export class ExportService {
         const wallMs = enteredAt && exitedAt && exitedAt >= enteredAt ? +exitedAt - +enteredAt : null;
         const companyTotalMs = wallMs !== null && first && workIntervals.length
           ? this.overlapMany(+enteredAt!, +exitedAt!, workIntervals) : null;
-        const companyVisits = this.mergeTimeIntervals(visits.filter(v =>
-          v.taskId ? v.taskId === task.id : v.companyId === task.companyId));
+        const pieces = assigned.filter(v => v.taskId === task.id);
+        const companyVisits = this.mergeTimeIntervals(pieces);
         const companySideMs = companyTotalMs === null ? null : this.overlapMany(+enteredAt!, +exitedAt!, companyVisits);
         const companyValidSideMs = companySideMs === null ? null : companySideMs -
           this.overlapWithinWork(+enteredAt!, +exitedAt!, companyVisits, exclusions.total);
@@ -2918,11 +2978,7 @@ export class ExportService {
             companyValidTotalMs === null || boundedCompanyValidSideMs === null
               ? null
               : Math.max(companyValidTotalMs - boundedCompanyValidSideMs, 0),
-          switchVisitCount: sideSwitches.filter(
-            (item) =>
-              item.taskAssignmentId === task.id ||
-              item.companyId === task.companyId,
-          ).length,
+          switchVisitCount: new Set(pieces.map(v => v.switchId)).size,
           aiWaitCount: aiWaitWindows.filter(
             (item) =>
               item.taskAssignmentId === task.id ||
@@ -2934,7 +2990,7 @@ export class ExportService {
     if (workIntervals.length < 3)
       qualityFlags.add('missing_work_segment_boundary');
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       generatedAt: new Date().toISOString(),
       sessionCode: session.code,
       participantId,
@@ -3007,13 +3063,17 @@ export class ExportService {
     participantId: string,
     events: SessionExportRecord['experimentEvents'],
     mainlineActivities: Array<{
+      eventId: string;
+      segmentIndex: number | null;
       at: string;
       anchorType: string | null;
       activityKind: string;
       companyId: string | null;
       taskAssignmentId: string | null;
     }>,
-    workIntervals: Array<{ start: number; end: number }>,
+    workIntervals: Array<{ start: number; end: number; segmentIndex: number }>,
+    visits: Array<{ start: number; end: number }>,
+    windows: Array<{ start: number; end: number; id: string }>,
     qualityFlags: Set<string>,
   ) {
     const aiRows = session.aiMessages.filter(
@@ -3066,20 +3126,25 @@ export class ExportService {
       const mainDuringAIWait = mainActivities.some((event) =>
         this.timeWithin(event.serverTime.getTime(), startMs, endMs),
       );
-      const firstMainAfter = endedAt
-        ? (mainlineActivities.find(
-            (activity) =>
-              activity.anchorType === 'ai_response_end' &&
-              new Date(activity.at).getTime() >= endedAt.getTime(),
-          ) ??
-          mainlineActivities.find(
-            (activity) => new Date(activity.at).getTime() >= endedAt.getTime(),
-          ))
-        : null;
+      const segment = user?.segmentIndex ?? assistant?.segmentIndex;
+      const targets = windows.filter(w => w.start <= endMs && endMs < w.end);
+      const taskId = user?.taskAssignmentId ?? assistant?.taskAssignmentId ?? (targets.length === 1 ? targets[0].id : null);
+      const interval = workIntervals.find(w => w.segmentIndex === segment && w.start <= endMs && endMs <= w.end);
+      const nextRequest = Math.min(Infinity, ...aiRows.filter(m => m.messageRole === 'user' &&
+        m.requestId !== requestId && +m.createdAt > startMs).map(m => +m.createdAt));
+      const valid = !!startedAt && !!endedAt && endMs >= startMs;
+      const firstMainAfter = valid && interval && taskId ? mainlineActivities.find(a =>
+        a.segmentIndex === segment && a.taskAssignmentId === taskId &&
+        Date.parse(a.at) >= endMs && Date.parse(a.at) <= interval.end && Date.parse(a.at) < nextRequest) : null;
       if (endedAt && !firstMainAfter)
         qualityFlags.add('main_activity_missing_after_ai_response');
       return {
         requestId,
+        firstMainAfterAIEventId: firstMainAfter?.eventId ?? null,
+        sidePanelOverlapMs: valid ? this.overlapMany(startMs, endMs, visits) : null,
+        sideDetailEventDuringAIWait: valid ? session.sideTaskExposureLogs.some(e =>
+          e.participantId === participantId && ['side_task_opened','side_task_view_ended','side_task_answered'].includes(e.eventType)
+          && this.timeWithin(+e.eventAt, startMs, endMs)) : null,
         ...this.aiMeasurements(assistant ?? user),
         firstVisibleLatencyMs: user?.firstVisibleLatencyMs ?? null,
         renderLatencyMs: user?.renderLatencyMs ?? null,
@@ -3286,6 +3351,17 @@ export class ExportService {
     return values.length
       ? values.reduce((a, b) => a + b, 0) / values.length
       : null;
+  }
+
+  private sideEvidence(rows: ReturnType<ExportService['buildSideResponses']>) {
+    const gradable = rows.filter(r => r.answeredAt && r.isCorrect !== null);
+    return {
+      personalReleaseCount: rows.filter(r => r.releaseEventAt).length,
+      sharedOnlyCount: rows.filter(r => r.releaseSource === 'shared_only').length,
+      gradableCount: gradable.length,
+      ungradableCount: rows.filter(r => r.answeredAt && r.isCorrect === null).length,
+      accuracyGradable: this.accuracy(gradable),
+    };
   }
 
   private accuracy(

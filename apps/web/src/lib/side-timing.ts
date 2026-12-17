@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 
-type History = { firstViewedAt: string; viewCount: number; cumulativeViewDurationMs: number };
+type History = { firstViewedAt: string; viewCount: number; cumulativeViewDurationMs: number; storageUnavailable?: boolean };
 
 export function useSideTiming(base: string, code: string, participant: string | undefined, plan: string | null) {
   const history = useRef(new Map<string, History>());
@@ -26,10 +26,12 @@ export function useSideTiming(base: string, code: string, participant: string | 
       const start = performance.now();
       const lastViewedAt = new Date().toISOString();
       let prior = history.current.get(key);
+      let storageUnavailable = false;
       try {
         prior ??= JSON.parse(sessionStorage.getItem(key) ?? 'null');
-      } catch { /* Storage is optional. */ }
+      } catch { storageUnavailable = true; }
       const visit = {
+        storageUnavailable: storageUnavailable || !!prior?.storageUnavailable,
         firstViewedAt: prior?.firstViewedAt ?? lastViewedAt, lastViewedAt,
         viewCount: (prior?.viewCount ?? 0) + 1,
         cumulativeViewDurationMs: prior?.cumulativeViewDurationMs ?? 0,
@@ -39,7 +41,7 @@ export function useSideTiming(base: string, code: string, participant: string | 
         const snapshot = { ...visit, cumulativeViewDurationMs: visit.cumulativeViewDurationMs + reactionTimeMsV2 };
         active.current = null;
         history.current.set(key, snapshot);
-        try { sessionStorage.setItem(key, JSON.stringify(snapshot)); } catch { /* Retain in memory. */ }
+        try { sessionStorage.setItem(key, JSON.stringify(snapshot)); } catch { snapshot.storageUnavailable = true; }
         return { ...snapshot, reactionTimeMsV2 };
       } };
       report('side_task_opened', visit);

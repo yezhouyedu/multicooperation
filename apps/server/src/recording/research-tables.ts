@@ -36,6 +36,10 @@ const treatment = {
   bTimingVersion: '配对计时版本', scoringRulesVersion: '评分规则版本，非自动评分', sideCorrectPoints: '每题正确分值',
 };
 const participantKey = ['sessionCode', 'participantId'];
+const sideEvidence = {
+  personalReleaseCount: '有个人到达事件的题数', sharedOnlyCount: '仅有共享释放而无个人到达事件的题数',
+  gradableCount: '已答且可判正误题数', ungradableCount: '已答但无法判正误题数', accuracyGradable: '正确/可判已答，无分母为空',
+};
 const companyKey = [...participantKey, 'taskAssignmentId'];
 function table(name: string, key: string[], fields: Record<string, string>) {
   return { name: name + '.csv', key, fields };
@@ -49,6 +53,8 @@ export const schema = {
     hasAnyParticipantFormalDropout: '任一人正式退出', requiresPlatformReview: '平台中断需复核',
   }),
   participants: table('02_参与者信息', participantKey, {
+    ...sideEvidence, meanTimeToViewASeconds: '从A解锁到B查看线索的自然秒均值', meanBSubmitDelaySeconds: '从A解锁到B提交的自然秒均值',
+    meanBInfoDelayFromGateMs: '相对校正门槛查看工作时差均值', meanBSubmitDelayFromGateMs: '相对校正门槛提交工作时差均值',
     ...person, phone: '登记手机号，按文本导入', partnerParticipantId: '搭档 ID', ...treatment,
     practiceQuizAttempted: '是否作答测试题', practiceQuizPassed: '曾明确通过；未答或不可判空',
     companyCountTouched: '正式触达公司数', companyCountCompleted: '正式提交公司数', viewedAInfoCount: 'B查看线索公司数',
@@ -71,7 +77,7 @@ export const schema = {
     disconnectExcludedMs: '断线交集', postDropoutExcludedMs: '退出交集', invalidBehaviorExcludedMs: '违规并集交集',
     companiesStarted: '本段开始公司数', companiesSubmitted: '本段提交公司数', plannedCount: '计划题数',
     answeredCount: '已答题数', correctCount: '正确数', accuracy: '正确/已答', aiRequestCount: '本段用户请求数',
-    responseState: '本段后问卷状态',
+    responseState: '本段后问卷状态', ...sideEvidence,
   }),
   a: table('04_A任务表现', companyKey, {
     ...company, sequenceIndex: '公司顺序', aDeadlineAt: 'A截止', aAiLevelAtWindow: 'A窗口AI水平',
@@ -94,6 +100,8 @@ export const schema = {
     eventChain: '事件链', directAiFlag: '直接涉及AI', questionVariantId: '问题变体', evidenceSpan: '证据片段',
     distractorType: '干扰项类型', spilloverRiskFlag: '溢出标记', spilloverRiskNote: '溢出备注', difficulty: '难度', version: '题库版本',
     scheduledAt: '计划时刻', releasedAt: '计划释放', releaseEventAt: '个人释放事件', shownAt: '释放代理，非实际阅读',
+    releaseSource: 'personal 个人、shared_only 仅共享、missing 缺失', answerRecordCount: '入库答案行数',
+    viewContinuityRisk: 'v2存储失败或展示快照不一致，0不保证连续',
     notifiedAt: '通知', openedAt: 'v2 末次详情展示（客户端）；v1 面板打开（服务器）', answeredAt: '服务器记录作答', selectedOptionKey: '所选选项', selectedAnswer: '原始答案',
     goldAnswer: '正确选项', isCorrect: '正误；未答空', reactionTimeMs: '兼容列，先分版本，禁止混算', archivedAtSegmentEnd: '段末归档',
     reactionTimeVersion: 'item_v2 逐题；panel_v1 旧面板；无证据空',
@@ -113,12 +121,16 @@ export const schema = {
     latencyMs: '服务端总耗时', firstContentLatencyMs: '首正文延迟', firstVisibleLatencyMs: '客户端首可见延迟',
     renderLatencyMs: '客户端渲染耗时', durationMs: '等待自然时长', eligibleDurationMs: '等待与正式段交集',
     sideDuringAIWait: '等待有任务2事件', mainDuringAIWait: '等待有主线事件', idleDuringAIWait: '等待未见两类事件',
+    firstMainAfterAIEventId: '响应后首次匹配主线事件ID', sidePanelOverlapMs: '等待与工作段任务2面板区间交集',
+    sideDetailEventDuringAIWait: '等待期存在打开、结束展示或答案事件',
     firstMainActivityAfterResponseAt: '响应后主线活动', returnDelayAfterAIResponseMs: '响应后返回时差',
     userCount: '用户消息条数', assistantCount: '回复条数', question: '首条用户正文', response: '首条回复正文',
   }),
   switches: table('09_任务切换', [...participantKey, 'switchId'], {
     ...person, ...segment, switchId: '进入事件 ID', taskAssignmentId: '关联公司任务', sideTaskPlanId: '关联计划',
     enteredAt: '进入任务2', returnedAt: '返回主线', closedBy: '闭合依据', durationMs: '工作段内访问',
+    visitId: '浏览器访问ID，历史可空', closeEventId: '闭合事件ID，截断为空', intervalEndAt: '计算截止时间',
+    assignedTaskIds: '按唯一工作窗口拆分的公司任务ID数组', unassignedMs: '无唯一公司窗口的访问毫秒', firstMainEventId: '返回后首次匹配主线事件ID',
     totalExcludedMs: '访问内异常并集', validDurationMs: '有效访问', firstMainActivityAt: '返回后主线活动', delayMs: '重启时差',
   }),
   surveys: table('10_问卷回答', [...participantKey, 'segmentIndex', 'attemptNo', 'itemCode'], {
@@ -162,7 +174,7 @@ export class ResearchTables {
     const dir = join(root, 'analysis');
     await mkdir(dir, { recursive: true });
     const counts: Record<string, number> = {};
-    const dictionary = ['# 科研分析表 v3', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
+    const dictionary = ['# 科研分析表 v4', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
     for (const [id, { name, fields, key }] of Object.entries(schema)) {
       const lines = this.data.get(id as keyof typeof schema)?.lines ?? [];
       counts[name] = lines.length;

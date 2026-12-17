@@ -3,7 +3,7 @@
 import { AiChatPanel } from '@/components/ai-chat-panel';
 import { CaptureRegion, type CaptureRegionHandle } from '@/components/capture-region';
 import { WorkbenchLayout } from '@/components/workbench-layout';
-import { idempotencyHeaders } from '@/lib/idempotency';
+import { useAnswerQueue, useSideVisit } from '@/lib/side-recording';
 import { RuntimeState } from '@/lib/session-runtime';
 import { recordTimestampEvent } from '@/lib/timestamp-events';
 import { useSideTiming } from '@/lib/side-timing';
@@ -16,6 +16,8 @@ type SideTaskConfig = RuntimeState['sideTaskConfig'];
 const practiceDemoPlanId = 'practice_demo_sidetask';
 
 type Props = {
+  taskAssignmentId?: string;
+  companyId?: string;
   sessionCode: string;
   participantId?: string;
   role: 'A' | 'B';
@@ -30,6 +32,8 @@ type Props = {
 };
 
 export function SideTaskStrip({
+  taskAssignmentId,
+  companyId,
   sessionCode,
   participantId,
   role,
@@ -47,7 +51,20 @@ export function SideTaskStrip({
     onExpandedChange?.(expanded);
   }, [expanded, onExpandedChange]);
   const [selectedPlanId, setSelectedPlanId] = useState<string | null>(null);
-  const [optimisticAnswers, setOptimisticAnswers] = useState<Record<string, string>>({});
+  const [confirmedAnswers, setConfirmedAnswers] = useState<Record<string, string>>({});
+  const confirm = useCallback((id: string, answer: string, next?: string) => {
+    setConfirmedAnswers(prev => ({ ...prev, [id]: answer }));
+    if (next) setSelectedPlanId(current => current === id ? next : current);
+  }, []);
+  const saves = useAnswerQueue(serverBaseUrl, sessionCode, participantId, segmentIndex, confirm);
+  const close = useSideVisit(sessionCode, participantId, role, segmentIndex, expanded && phase === 'formal',
+    { taskAssignmentId, companyId, sideTaskPlanId: selectedPlanId ?? sideTaskQueue.find(i => !i.answered && !confirmedAnswers[i.planId])?.planId });
+  const returnMain = useCallback((source: string) => {
+    close.current(source);
+    window.dispatchEvent(new CustomEvent('timestamp-anchor', { detail: { anchorType: 'side_return' } }));
+    setExpanded(false);
+    setSelectedPlanId(null);
+  }, [close]);
 
   // Track known planIds for detecting new arrivals
   const knownPlanIdsRef = useRef<Set<string>>(new Set());
@@ -109,20 +126,19 @@ export function SideTaskStrip({
     function handleEscape(event: KeyboardEvent) {
       if (event.key !== 'Escape' || event.shiftKey) return;
       event.preventDefault();
-      setExpanded(false);
-      setSelectedPlanId(null);
+      returnMain('escape');
     }
 
     window.addEventListener('keydown', handleEscape, true);
     return () => window.removeEventListener('keydown', handleEscape, true);
-  }, [expanded]);
+  }, [expanded, returnMain]);
 
-  // Merge server answers with optimistic answers
+  // SSE may arrive before or after the POST acknowledgement.
   const effectiveQueue = useMemo(() => {
     const merged = sideTaskQueue.map((item) => ({
         ...item,
-        answered: item.answered || !!optimisticAnswers[item.planId],
-        answer: item.answer ?? optimisticAnswers[item.planId] ?? null,
+        answered: item.answered || !!confirmedAnswers[item.planId],
+        answer: item.answer ?? confirmedAnswers[item.planId] ?? null,
       }));
     if (showPracticeDemoTask && sideTaskQueue.length === 0) {
       merged.push({
@@ -135,12 +151,12 @@ export function SideTaskStrip({
         narrativeCategory: null,
         queueOrder: 1,
         batchNo: null,
-        answered: Boolean(optimisticAnswers[practiceDemoPlanId]),
-        answer: optimisticAnswers[practiceDemoPlanId] ?? null,
+        answered: Boolean(confirmedAnswers[practiceDemoPlanId]),
+        answer: confirmedAnswers[practiceDemoPlanId] ?? null,
       });
     }
     return merged;
-  }, [showPracticeDemoTask, sideTaskQueue, optimisticAnswers]);
+  }, [showPracticeDemoTask, sideTaskQueue, confirmedAnswers]);
 
   const reportNotified = useCallback(
     async (planIds: string[], pulse: NonNullable<SideTaskConfig['notificationPulse']>, displayed: boolean) => {
@@ -174,7 +190,7 @@ export function SideTaskStrip({
   const pendingItems = useMemo(() => effectiveQueue.filter((i) => !i.answered), [effectiveQueue]);
   const answeredItems = useMemo(() => effectiveQueue.filter((i) => i.answered), [effectiveQueue]);
   const pendingCount = pendingItems.length;
-  const realPendingCount = sideTaskQueue.filter((item) => !item.answered && !optimisticAnswers[item.planId]).length;
+  const realPendingCount = sideTaskQueue.filter((item) => !item.answered && !confirmedAnswers[item.planId]).length;
 
   useEffect(() => {
     if (pendingCount !== 0) return;
@@ -283,23 +299,17 @@ export function SideTaskStrip({
   const [taskVisible, setTaskVisible] = useState(true);
   const finishAnswer = useSideTiming(serverBaseUrl, sessionCode, participantId,
     expanded && taskVisible && phase === 'formal' && selectedItem && !selectedItem.answered &&
-    selectedItem.planId !== practiceDemoPlanId ? selectedItem.planId : null);
+    !saves.pending[selectedItem.planId] && selectedItem.planId !== practiceDemoPlanId ? selectedItem.planId : null);
 
-  async function answerSideTask(planId: string, answer: string) {
-    const timing = phase === 'formal' ? finishAnswer(planId) : undefined;
-    // Optimistic update
-    setOptimisticAnswers((prev) => ({ ...prev, [planId]: answer }));
+  function answerSideTask(planId: string, answer: string) {
+    const next = pendingItems[pendingItems.findIndex(i => i.planId === planId) + 1]?.planId;
+    if (planId === practiceDemoPlanId) confirm(planId, answer, next);
+    else if (!saves.submit(planId, answer, finishAnswer, next)) return;
     window.dispatchEvent(
       new CustomEvent('practice-tutorial-event', {
         detail: { type: 'sidetask_answer', planId, userInitiated: true },
       }),
     );
-
-    // Auto-advance to next unanswered
-    const currentIdx = pendingItems.findIndex((i) => i.planId === planId);
-    if (currentIdx >= 0 && currentIdx < pendingItems.length - 1) {
-      setSelectedPlanId(pendingItems[currentIdx + 1].planId);
-    }
 
     if (planId === practiceDemoPlanId) {
       if (participantId) {
@@ -316,8 +326,8 @@ export function SideTaskStrip({
       return;
     }
 
-    try {
-      void recordTimestampEvent({
+    void recordTimestampEvent({
+        taskAssignmentId, companyId,
         sessionCode,
         participantId,
         role,
@@ -327,17 +337,6 @@ export function SideTaskStrip({
         segmentIndex,
         payload: { activityKind: 'answer', answer },
       });
-      await fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/sidetask/${planId}/answer`, {
-        method: 'POST',
-        headers: idempotencyHeaders(`side-task-answer:${sessionCode}:${participantId}:${planId}`, {
-          'Content-Type': 'application/json',
-        }),
-        body: JSON.stringify({ participantId, answer, timing }),
-        keepalive: true,
-      });
-    } catch {
-      // Server will reconcile via SSE
-    }
   }
 
   function openPanel() {
@@ -349,16 +348,7 @@ export function SideTaskStrip({
     if (participantId) {
       const firstPlanId = phase === 'formal' ? pendingItems[0]?.planId ?? null : null;
       void recordTimestampEvent({
-        sessionCode,
-        participantId,
-        role,
-        eventType: 'side_area_entered',
-        sideTaskPlanId: firstPlanId,
-        phase,
-        segmentIndex,
-        payload: { source: 'side_task_panel_open' },
-      });
-      void recordTimestampEvent({
+        taskAssignmentId, companyId,
         sessionCode,
         participantId,
         role,
@@ -374,6 +364,9 @@ export function SideTaskStrip({
   const tickerCount = sideTaskConfig.notificationPulse?.newCount ?? realPendingCount;
   const tickerMessage = sideTaskConfig.tickerMessage.replace('N', String(tickerCount));
   const formalAiEnabled = phase === 'formal' && aiEnabled;
+  const saveStatus = saves.failed.length
+    ? <button type="button" className="text-sm text-red-700 underline" onClick={saves.retry}>任务2 有 {saves.failed.length} 题未确认保存，点击重试</button>
+    : Object.keys(saves.pending).length ? <span role="status" className="text-sm">任务2 答案保存中</span> : null;
 
   // Queue list sidebar
   const sidebar = (
@@ -444,7 +437,7 @@ export function SideTaskStrip({
                 type="button"
                 data-tutorial-anchor={!selectedItem.answered && optionIndex === 0 ? 'sidetask-option' : undefined}
                 onClick={() => !selectedItem.answered && answerSideTask(selectedItem.planId, option)}
-                disabled={selectedItem.answered}
+                disabled={selectedItem.answered || !!saves.pending[selectedItem.planId]}
                 className={`block w-full rounded-lg border px-4 py-3 text-left transition ${
                   selected
                     ? 'border-[#1e80ff] bg-blue-50 text-[#1e80ff]'
@@ -506,6 +499,7 @@ export function SideTaskStrip({
           {sideTaskConfig.pendingLabel} ({realPendingCount})
         </button>
 
+        {!expanded && saveStatus}
         <div className="relative min-w-0 flex-1 overflow-hidden" style={{ minHeight: 32 }}>
           <button
             ref={tickerRef}
@@ -526,23 +520,10 @@ export function SideTaskStrip({
               <div className="text-sm font-bold text-[#1d2129]">
                 任务2处理区
               </div>
+              {saveStatus}
               <button
                 type="button"
-                onClick={() => {
-                  void recordTimestampEvent({
-                    sessionCode,
-                    participantId,
-                    role,
-                    eventType: 'main_area_returned',
-                    sideTaskPlanId: selectedPlanId,
-                    phase,
-                    segmentIndex,
-                    payload: { source: 'return_button' },
-                  });
-                  window.dispatchEvent(new CustomEvent('timestamp-anchor', { detail: { anchorType: 'side_return' } }));
-                  setExpanded(false);
-                  setSelectedPlanId(null);
-                }}
+                onClick={() => returnMain('return_button')}
                 className="rounded-lg border border-[#e5e6eb] px-3 py-1 text-sm text-[#4e5969] hover:bg-gray-50"
               >
                 返回主界面
@@ -563,6 +544,7 @@ export function SideTaskStrip({
                       role={role}
                       accent={role === 'A' ? 'blue' : 'purple'}
                       contextType="side"
+                      taskAssignmentId={taskAssignmentId}
                       sideTaskPlanId={selectedPlanId ?? undefined}
                       phase={phase}
                       segmentIndex={segmentIndex}

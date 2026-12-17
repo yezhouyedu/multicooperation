@@ -1,5 +1,9 @@
 # VARIABLE_PERSISTENCE_SPEC.md
 
+## 2026-12-17 晚 任务2写入
+
+`SideTaskExposureLog.deduplicationKey=side-task-answer:<participantId>:<planId>`，与 `ExperimentEvent` 在同一事务创建，历史先查已有行。重试读首份答案，首次校验配对、工作段、截止、计划与选项。展示接口不能写答案。浏览器缓存原点击快照，服务端未确认不标完成。面板事件 payload.visitId 串联进出，无迁移、无历史回写。数据解释见[手册](../04_pre_deploy/数据库文件夹手册.md)。
+
 ## 2026-12-17 AI 配置
 
 新配对在 `AiProfile.settings` 冻结 `admin_only_v2` 和两段完整提示词，版本前缀 `flash-v2-`。`AiMessageLog.inference` 保存 `promptAssemblyVersion/systemPromptSource/systemPromptHash/systemPromptLength`。旧版哈希和组装器独立兼容，不回填。导出只引用本次场次配置，按白名单归档，不导出凭据。见[手册](../04_pre_deploy/数据库文件夹手册.md)。

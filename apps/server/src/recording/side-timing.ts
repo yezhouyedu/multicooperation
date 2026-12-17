@@ -16,7 +16,8 @@ function ms(value: unknown) {
 export function answerTiming(value: unknown) {
   const data = object(value);
   if (data.reactionTimeVersion !== 'item_v2') return {};
-  const marker = { reactionTimeVersion: 'item_v2', clientAnsweredAt: iso(data.clientAnsweredAt) };
+  const marker = { reactionTimeVersion: 'item_v2', clientAnsweredAt: iso(data.clientAnsweredAt),
+    ...(data.storageUnavailable === true ? { storageUnavailable: true } : {}) };
   const firstViewedAt = iso(data.firstViewedAt);
   const lastViewedAt = iso(data.lastViewedAt);
   const viewCount = ms(data.viewCount);
@@ -40,7 +41,11 @@ export function sideTiming(logs: EventRow[], answer?: EventRow, release?: EventR
   const v2 = snapshot?.reactionTimeVersion === 'item_v2';
   const lastViewedAt = v2 ? iso(snapshot.lastViewedAt) : null;
   const reactionTimeMsV2 = v2 && answer ? ms(snapshot.reactionTimeMsV2) : null;
+  const evidence = visits.map(v => object(v.payload)).filter(v => v.reactionTimeVersion === 'item_v2');
   return {
+    viewContinuityRisk: v2 ? snapshot.storageUnavailable === true || evidence.some(v =>
+      v.storageUnavailable === true || iso(v.firstViewedAt) !== iso(snapshot.firstViewedAt) ||
+      (ms(v.viewCount) ?? 0) > (ms(snapshot.viewCount) ?? 0)) : null,
     reactionTimeVersion: v2 ? 'item_v2' : answer || legacy ? 'panel_v1' : null,
     firstViewedAt: v2 ? iso(snapshot.firstViewedAt) : null,
     lastViewedAt,

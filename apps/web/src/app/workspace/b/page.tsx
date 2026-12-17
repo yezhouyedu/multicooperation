@@ -302,6 +302,8 @@ export default function WorkspaceBPage() {
             role="B"
             aiLevel={runtime.aiLevel}
             aiEnabled={runtime.aiEnabled}
+            taskAssignmentId={runtime.currentTask?.id}
+            companyId={runtime.currentTask?.company?.id}
             sideTaskQueue={runtime.sideTaskQueue}
             sideTaskConfig={runtime.sideTaskConfig}
             phase={runtime.phase === 'practice' ? 'practice' : 'formal'}

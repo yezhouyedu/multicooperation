@@ -319,12 +319,9 @@ export class ExperimentController {
     @Param('code') code: string,
     @Param('planId') planId: string,
     @Body() body: { participantId: string; answer: string; timing?: unknown },
-    @Headers('idempotency-key') key?: string,
   ) {
-    const sessionCode = code.toUpperCase();
-    return this.idem(key, 'side-task-answer', `${sessionCode}:${planId}:${body.participantId}`, () =>
-      this.experimentService.answerSideTask(sessionCode, planId, body.participantId, body.answer, body.timing),
-    );
+    // The answer row is the durable idempotency record. A failed attempt must remain retryable.
+    return this.experimentService.answerSideTask(code.toUpperCase(), planId, body.participantId, body.answer, body.timing);
   }
 
   @Post('session/:code/sidetask/:planId/exposure')
