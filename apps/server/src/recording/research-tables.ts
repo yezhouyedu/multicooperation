@@ -106,6 +106,8 @@ export const schema = {
     ...person, ...segment, requestId: '请求 ID', phase: '运行阶段，未知保留', contextType: 'main/side',
     taskAssignmentId: '任务1关联', sideTaskPlanId: '任务2关联', aiLevel: '实际水平', provider: '供应商',
     aiConfigVersion: 'AI配置版本', requestedModel: '请求模型', responseModel: '实际返回模型', modelVersion: '原记录模型',
+    promptAssemblyVersion: '组装版本 admin_only_v2 或 composed_v1', systemPromptSource: '提示词来源 admin 或 legacy_composed',
+    systemPromptHash: '实际系统消息 UTF-8 SHA-256', systemPromptLength: '实际系统消息 Unicode 码点数，含空白',
     thinkingEnabled: '思考开关', reasoningEffort: '思考强度', reasoningTokens: '推理token', promptTokens: '输入token',
     completionTokens: '输出token', startedAt: '请求开始', endedAt: '等待结束', providerStatus: '供应商状态',
     latencyMs: '服务端总耗时', firstContentLatencyMs: '首正文延迟', firstVisibleLatencyMs: '客户端首可见延迟',
@@ -160,7 +162,7 @@ export class ResearchTables {
     const dir = join(root, 'analysis');
     await mkdir(dir, { recursive: true });
     const counts: Record<string, number> = {};
-    const dictionary = ['# 科研分析表 v2', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
+    const dictionary = ['# 科研分析表 v3', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
     for (const [id, { name, fields, key }] of Object.entries(schema)) {
       const lines = this.data.get(id as keyof typeof schema)?.lines ?? [];
       counts[name] = lines.length;

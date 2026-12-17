@@ -65,6 +65,11 @@ async function main() {
   await app.listen(3001, '127.0.0.1');
   const exp = app.get(ExperimentService);
   auth = { Authorization: `Bearer ${(await api('/admin/auth/login', { password })).token}` };
+  const prompts={systemPromptMain:'完整任务一\n',systemPromptSide:'完整任务二',basicApiKey:'test-only',advancedApiKey:'test-only'};
+  const saved=await api('/admin/ai-settings',prompts,0,auth);
+  assert(saved.settings.aiConfigVersion.startsWith('flash-v2-'));
+  await api('/admin/ai-settings',{systemPromptMain:'   '},400,auth);
+  assert.equal((await api('/admin/ai-settings',undefined,0,auth)).settings.systemPromptMain,prompts.systemPromptMain);
   await api('/admin/finance/records', undefined, 401);
   const config = await finance('config');
   assert.equal(config.enabled, false);
@@ -119,6 +124,12 @@ async function main() {
   console.log('Identity abandonment, ticket binding, replay, config snapshot, masked list and protected export passed');
   await page.evaluate(token => sessionStorage.setItem('admin_auth_token',token), auth.Authorization.slice(7));
   await page.goto(web + '/admin');
+  await page.getByRole('button',{name:'AI 参数',exact:true}).click();
+  const promptBox=page.getByLabel('任务 1 完整系统提示词');
+  await promptBox.waitFor();
+  assert.equal(await promptBox.inputValue(),prompts.systemPromptMain);
+  await promptBox.fill('  ');
+  assert(await page.getByRole('button',{name:'保存配置',exact:true}).isDisabled());
   await page.getByRole('button',{ name:'实验配置',exact:true }).click();
   await page.getByText('开启身份信息补全').waitFor();
   await page.getByRole('button',{ name:'财务资料',exact:true }).click();
@@ -172,9 +183,26 @@ async function main() {
   await db.sideTaskPlan.updateMany({where:scope,data:{scheduledAt:at(500000)}});
   await db.sideTaskPlan.updateMany({where:{id:{in:plans.slice(0,2).map(p=>p.id)}},data:{scheduledAt:at(-1000)}});
   await page.goto(web+'/workspace/b');
-  await page.getByText(/本公司还需工作/).first().waitFor();
+  await page.getByText(/后可查看 A 的任务结果并提交/).first().waitFor();
   await page.getByText('测试材料正文-B').first().waitFor();
   await page.screenshot({path:path.join(root,'before.png')});
+  if(process.env.AUDIT_TIMING==='1'){
+    const toggle=page.locator('[data-tutorial-anchor=sidetask-toggle]');
+    await toggle.click();
+    await page.locator('[data-tutorial-anchor=sidetask-option]').waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByText('任务2处理区',{exact:true}).waitFor({state:'hidden'});
+    await page.waitForTimeout(500);
+    const switches=await db.experimentEvent.findMany({where:{participantId:b,eventType:{in:['side_area_entered','main_area_returned']}}});
+    console.log('Esc audit',switches.map(s=>[s.eventType,!!s.taskAssignmentId,!!s.companyId]));
+    await toggle.click();
+    await page.route(`**/sidetask/${plans[0].id}/answer`,r=>r.fulfill({status:503,headers:{'access-control-allow-origin':'*'}}));
+    await page.locator('[data-tutorial-anchor=sidetask-option]').click();
+    await page.waitForTimeout(800);
+    const savedAnswers=await db.sideTaskExposureLog.count({where:{participantId:b,eventType:'side_task_answered'}});
+    console.log('Simulated answer failure', {savedAnswers, uiAnswered:(await page.locator('.side-panel-shell').innerText()).includes('已处理 (1)')});
+    return;
+  }
   const show = i => page.getByText(`任务2题目 #${plans[i].queueOrder}`,{exact:true}).waitFor({timeout:6000});
   const select = i => page.getByText(`#${plans[i].queueOrder}`,{exact:true}).click({timeout:6000});
   const answer = () => page.locator('[data-tutorial-anchor=sidetask-option]').click({timeout:6000});

@@ -1,5 +1,9 @@
 ﻿# VARIABLES.md
 
+## 2026-12-17 当前科研口径
+
+表 08 新增完整系统消息组装版本、来源、指纹与长度，按 `aiConfigVersion` 关联 `ai_config`，新旧配对分别分析。表 09、公司时间分配、主线恢复与任务2作答可靠性见[审计报告](../03_execution/1217_正式实验前科研变量全面审计报告.md)，字段以[手册](../04_pre_deploy/数据库文件夹手册.md)及随包字典为准。
+
 ## 2026-12-16 晚：科研分析口径
 
 任务2逐题分析用表 07 `item_v2` 的 `reactionTimeMsV2`（末次连续展示至点击），累计看题用 `cumulativeViewDurationMs`，个人释放至作答用 `arrivalToAnswerMs`。旧 `panel_v1` 不混算。

@@ -1,4 +1,6 @@
 import { sideTiming } from './side-timing';
+import { AiService } from '../ai/ai.service';
+import { aiProfile, promptEvidence } from '../ai/flash';
 import {
   BadRequestException,
   Injectable,
@@ -6,6 +8,7 @@ import {
 } from '@nestjs/common';
 import {
   AiLevel,
+  AiSettings,
   ExperimentPhase,
   ParticipantRole,
   Prisma,
@@ -13,7 +16,7 @@ import {
   SegmentType,
 } from '@prisma/client';
 import { existsSync } from 'fs';
-import { mkdir, stat } from 'fs/promises';
+import { mkdir, stat, writeFile } from 'fs/promises';
 import { basename, join, resolve } from 'path';
 import { normalizeMaterials } from '../admin/materials';
 import { PrismaService } from '../prisma/prisma.service';
@@ -89,6 +92,39 @@ export class ExportService {
     return { path: job.archivePath, filename: basename(job.archivePath) };
   }
 
+  private async archivePrompts(outputDir: string, sessions: SessionExportRecord[]) {
+    const versions = [...new Set(sessions.map(s => this.snapshotValue(s, 'aiConfigVersion'))
+      .filter((id): id is string => typeof id === 'string'))];
+    const profiles = versions.length ? await this.prisma.aiProfile.findMany({ where: { id: { in: versions } } }) : [];
+    const archived: string[] = [];
+    for (const profile of profiles) {
+      const legacy = profile.id.startsWith('flash-v1-');
+      const frozen = profile.settings as unknown as AiSettings;
+      // Validate the version before using it as a path. Never export a live settings row.
+      if (aiProfile(frozen, legacy).id !== profile.id) throw new Error('冻结的 AI 提示词版本校验失败');
+      const dir = join(outputDir, 'ai_config', profile.id);
+      await mkdir(dir, { recursive: true });
+      const files = [];
+      for (const context of ['main', 'side'] as const) {
+        const configured = context === 'main' ? frozen.systemPromptMain : frozen.systemPromptSide;
+        for (const role of legacy ? ['A', 'B'] : ['']) {
+          const text = legacy ? AiService.buildLegacySystemPrompt(role, context, configured) : configured;
+          const filename = `${context === 'main' ? 'task1' : 'task2'}${role ? '_' + role : ''}_system_prompt.txt`;
+          await writeFile(join(dir, filename), text, 'utf8');
+          files.push({ filename, context, role: role || null, ...promptEvidence(text, !legacy) });
+        }
+      }
+      await this.storage.writeJson(join(dir, 'metadata.json'), {
+        aiConfigVersion: profile.id, provenance: legacy ? 'reconstructed_v1' : 'frozen_admin',
+        basicModel: frozen.basicModel, advancedModel: frozen.advancedModel,
+        basicContextLimit: frozen.basicContextLimit, advancedContextLimit: frozen.advancedContextLimit,
+        files,
+      });
+      archived.push(profile.id);
+    }
+    return { archived, missing: versions.filter(id => !archived.includes(id)) };
+  }
+
   private async runExportJob(jobId: string) {
     const startedAt = new Date();
     await this.prisma.exportJob.update({
@@ -118,7 +154,8 @@ export class ExportService {
       const counts = await analysis.write(outputDir);
       await this.storage.writeJson(join(outputDir, 'manifest.json'), {
         schemaVersion: 2,
-        analysis: { schemaVersion: 2, counts, dictionary: 'analysis/字段字典.md' },
+        analysis: { schemaVersion: 3, counts, dictionary: 'analysis/字段字典.md' },
+        aiConfigs: await this.archivePrompts(outputDir, sessions),
         exportId,
         exportedAt: startedAt.toISOString(),
         appVersion: process.env.APP_VERSION || null,
@@ -867,6 +904,8 @@ export class ExportService {
     const data = this.parseObject(message?.inference);
     return {
       provider: data.provider ?? null, aiConfigVersion: data.aiConfigVersion ?? null,
+      promptAssemblyVersion: data.promptAssemblyVersion ?? null, systemPromptSource: data.systemPromptSource ?? null,
+      systemPromptHash: data.systemPromptHash ?? null, systemPromptLength: data.systemPromptLength ?? null,
       requestedModel: data.requestedModel ?? null, responseModel: data.responseModel ?? null,
       thinkingEnabled: data.thinkingEnabled ?? null, reasoningEffort: data.reasoningEffort ?? null,
       reasoningTokens: data.reasoningTokens ?? null, promptTokens: data.promptTokens ?? null,

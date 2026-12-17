@@ -1,5 +1,6 @@
 import { AiLevel, AiSettings } from '@prisma/client';
-import { aiProfile, askFlash, inference, inferenceOptions, serverLevel, validateFlash } from './flash';
+import { aiProfile, askFlash, inference, inferenceOptions, promptEvidence, serverLevel, validateFlash } from './flash';
+import { AiService } from './ai.service';
 
 const settings = {
   basicApiKey: 'test-secret', advancedApiKey: 'test-secret',
@@ -9,6 +10,16 @@ const settings = {
 } as AiSettings;
 
 describe('Flash intervention', () => {
+  it('keeps the frozen v1 layout and rejects empty new prompts', () => {
+    const old = aiProfile(settings,true);
+    expect(old.id).toMatch(/^flash-v1-/);
+    expect(old.settings).not.toHaveProperty('promptAssemblyVersion');
+    expect(aiProfile(settings).id).toMatch(/^flash-v2-/);
+    expect(AiService.buildLegacySystemPrompt('B','side','original')).toMatch(/^你是投资判断助手。.*\n当前是任务2场景。.*\noriginal$/);
+    expect(AiService.buildLegacySystemPrompt('A','main','')).toContain('请默认使用 Markdown');
+    expect(() => aiProfile({...settings,systemPromptSide:' \n'})).toThrow();
+    expect(promptEvidence('a\n\u{20000}',true).systemPromptLength).toBe(3);
+  });
   it('never sends implicit thinking or persists credentials in profiles', () => {
     expect(inferenceOptions('BASIC')).toEqual({ thinking: { type: 'disabled' }, temperature: 0.65 });
     expect(inferenceOptions('ADVANCED')).toEqual({ thinking: { type: 'enabled' }, reasoning_effort: 'high' });

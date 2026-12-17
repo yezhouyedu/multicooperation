@@ -24,8 +24,24 @@ export function validateFlash(settings: AiSettings) {
   }
 }
 
-export function aiProfile(s: AiSettings) {
+export function requirePrompts(s: Pick<AiSettings, 'systemPromptMain' | 'systemPromptSide'>) {
+  if (![s.systemPromptMain, s.systemPromptSide].every(p => typeof p === 'string' && p.trim())) {
+    throw new BadRequestException('请填写任务 1 和任务 2 的完整系统提示词');
+  }
+}
+
+export function promptEvidence(text: string, adminOnly: boolean) {
+  return {
+    promptAssemblyVersion: adminOnly ? 'admin_only_v2' : 'composed_v1',
+    systemPromptSource: adminOnly ? 'admin' : 'legacy_composed',
+    systemPromptHash: createHash('sha256').update(text, 'utf8').digest('hex'),
+    systemPromptLength: Array.from(text).length,
+  };
+}
+
+export function aiProfile(s: AiSettings, legacy = false) {
   validateFlash(s);
+  if (!legacy) requirePrompts(s);
   // Only this allowlist may be frozen. API credentials are rotated independently.
   const settings = {
     basicBaseUrl: s.basicBaseUrl, advancedBaseUrl: s.advancedBaseUrl,
@@ -34,8 +50,9 @@ export function aiProfile(s: AiSettings) {
     basicDisplayName: s.basicDisplayName, advancedDisplayName: s.advancedDisplayName,
     systemPromptMain: s.systemPromptMain, systemPromptSide: s.systemPromptSide,
     basicThinking: false, advancedThinking: true, advancedReasoningEffort: 'high',
+    ...(!legacy ? { promptAssemblyVersion: 'admin_only_v2' } : {}),
   };
-  const id = 'flash-v1-' + createHash('sha256').update(JSON.stringify(settings)).digest('hex').slice(0, 24);
+  const id = (legacy ? 'flash-v1-' : 'flash-v2-') + createHash('sha256').update(JSON.stringify(settings)).digest('hex').slice(0, 24);
   return { id, settings };
 }
 
@@ -65,7 +82,7 @@ export function inference(level: AiLevel, version: string) {
   };
 }
 
-export type Inference = ReturnType<typeof inference>;
+export type Inference = ReturnType<typeof inference> & Partial<ReturnType<typeof promptEvidence>>;
 
 export function captureUsage(meta: Inference, frame: any) {
   const usage = frame?.usage;

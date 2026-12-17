@@ -1,5 +1,9 @@
 # VARIABLE_PERSISTENCE_SPEC.md
 
+## 2026-12-17 AI 配置
+
+新配对在 `AiProfile.settings` 冻结 `admin_only_v2` 和两段完整提示词，版本前缀 `flash-v2-`。`AiMessageLog.inference` 保存 `promptAssemblyVersion/systemPromptSource/systemPromptHash/systemPromptLength`。旧版哈希和组装器独立兼容，不回填。导出只引用本次场次配置，按白名单归档，不导出凭据。见[手册](../04_pre_deploy/数据库文件夹手册.md)。
+
 ## 2026-12-16 晚：导出与题面追溯
 
 仅新增测试提交时 `QuestionnaireResponse.answers.templateItems`，存判题所用模板，不把答案键写入参与者进度或事件。旧局无快照时标明 `current_template_not_historical` 或 `missing`，不重判。正式问卷取提交时 `answers.items`。无表迁移；分析包与质量标记在导出时生成，不写回实验事实。详见[数据库文件夹手册](../04_pre_deploy/数据库文件夹手册.md)。

@@ -5,7 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ExperimentAuditService } from '../recording/experiment-audit.service';
 import { StorageService } from '../recording/storage.service';
 import { ProviderRequestError, withProviderDeadline } from './provider-request';
-import { aiProfile, askFlash, flashModel, inference, Inference, legacySettings, serverLevel } from './flash';
+import { aiProfile, askFlash, flashModel, inference, Inference, legacySettings, promptEvidence, serverLevel } from './flash';
 
 type ChatInput = {
   sessionCode: string;
@@ -323,7 +323,7 @@ export class AiService {
       const profile = await this.prisma.aiProfile.findUnique({ where: { id: version } });
       if (!profile) throw new BadRequestException('本场 AI 版本不存在');
       settings = { ...current, ...(profile.settings as object) };
-      if (aiProfile(settings).id !== version) throw new BadRequestException('本场 AI 配置校验失败');
+      if (aiProfile(settings, version.startsWith('flash-v1-')).id !== version) throw new BadRequestException('本场 AI 配置校验失败');
       metadata = inference(requestedLevel, version);
     } else if (current.basicModel === flashModel || current.advancedModel === flashModel) {
       throw new BadRequestException('旧实验不可切换模型');
@@ -341,7 +341,10 @@ export class AiService {
     const contextLimit = isAdvanced ? settings?.advancedContextLimit ?? 20 : settings?.basicContextLimit ?? 20;
     const trimmed = input.message?.trim() || '';
     const followUpContext = input.followUpContext?.trim() || '';
-    const systemPrompt = this.buildSystemPrompt(role, contextType, contextType === 'side' ? settings.systemPromptSide : settings.systemPromptMain);
+    const adminOnly = typeof version === 'string' && version.startsWith('flash-v2-');
+    const configured = contextType === 'side' ? settings.systemPromptSide : settings.systemPromptMain;
+    const systemPrompt = adminOnly ? configured : AiService.buildLegacySystemPrompt(role, contextType, configured);
+    if (metadata) Object.assign(metadata, promptEvidence(systemPrompt, adminOnly));
     const composedUserText = followUpContext
       ? `请基于下面这段上一轮回答继续回应。\n\n上一轮回答：\n${followUpContext}\n\n我的追问：\n${trimmed || '请继续补充。'}`
       : trimmed;
@@ -536,7 +539,7 @@ export class AiService {
     });
   }
 
-  private buildSystemPrompt(role: string, contextType: 'main' | 'side', customRules: string) {
+  static buildLegacySystemPrompt(role: string, contextType: 'main' | 'side', customRules: string) {
     const isManager = role === ParticipantRole.B || role === 'B';
     const roleBlock = isManager
       ? '你是投资判断助手。请帮助用户拆分机会点、风险点、证据来源和最终建议。'

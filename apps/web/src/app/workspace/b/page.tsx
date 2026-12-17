@@ -210,12 +210,19 @@ export default function WorkspaceBPage() {
     enabled: runtime?.phase === 'formal_work',
   });
   const isPractice = runtime?.phase === 'practice';
+  const waitingForA = !runtime?.currentTask?.aSubmittedAt;
   const bReviewGateMessage = isPractice ? '测试轮不显示本信息'
-    : taskCountdown ? `本公司还需工作 ${taskCountdownLabel}` : '等待 A 提交任务结果';
+    : taskCountdown
+      ? waitingForA
+        ? `距满足最低处理时长还有 ${taskCountdownLabel}，还需等待 A 提交。`
+        : `${taskCountdownLabel} 后可查看 A 的任务结果并提交。`
+      : waitingForA ? 'A 尚未提交任务结果，请稍候。' : '正在同步 A 的任务结果，请稍候。';
+  const lockedResultMessage = !isPractice && !waitingForA && taskCountdown
+    ? `A 的任务结果已送达，将于 ${taskCountdownLabel} 后解锁。` : bReviewGateMessage;
 
   const diligenceTabContent = !runtime?.aInfoUnlocked ? (
     <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-dashed border-[#c9cdd4] bg-gray-50 p-6 text-center text-sm text-[#86909c]">
-      <div>{bReviewGateMessage}</div>
+      <div>{lockedResultMessage}</div>
     </div>
   ) : !runtime.bHasViewedAInfo ? (
     <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-[#bfd8ff] bg-[#f7fbff] p-6 text-center text-sm text-[#4e5969]">
@@ -321,7 +328,7 @@ export default function WorkspaceBPage() {
                   lockedMaterialMessage={
                     runtime.aInfoUnlocked
                       ? '点击查看后，本公司的全部 A 原始材料都会解锁。'
-                      : '材料尚未解锁'
+                      : lockedResultMessage
                   }
                   onUnlockMaterialGroup={runtime.aInfoUnlocked ? () => void openAMaterials() : undefined}
                   activeItemKey={activeSidebarKey}
@@ -346,7 +353,7 @@ export default function WorkspaceBPage() {
                           {runtime.aiUpgradeNotice.message}
                         </span>
                       ) : null}
-                      <span>{isPractice ? '测试轮到点自动提交' : runtime.aInfoUnlocked ? 'A的任务结果已同步' : bReviewGateMessage}</span>
+                      <span>{isPractice ? '测试轮到点自动提交' : runtime.aInfoUnlocked ? 'A 的任务结果已送达。' : bReviewGateMessage}</span>
                     </div>
                     {!isPractice ? <button
                       type="button"

@@ -3,7 +3,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
-import { aiProfile, askFlash, flashModel, inference, legacySettings, validateFlash } from '../ai/flash';
+import { aiProfile, askFlash, flashModel, inference, legacySettings, requirePrompts, validateFlash } from '../ai/flash';
 import { withProviderDeadline } from '../ai/provider-request';
 import {
   CASE_LIBRARY_ROOT,
@@ -1549,7 +1549,8 @@ export class AdminService {
     return {
       ok: true,
       settings: {
-        aiConfigVersion: settings.basicModel === flashModel && settings.advancedModel === flashModel ? aiProfile(settings).id : null,
+        aiConfigVersion: settings.basicModel === flashModel && settings.advancedModel === flashModel &&
+          settings.systemPromptMain.trim() && settings.systemPromptSide.trim() ? aiProfile(settings).id : null,
         basicThinking: false,
         advancedThinking: true,
         advancedReasoningEffort: 'high',
@@ -1602,6 +1603,9 @@ export class AdminService {
     }
 
     // System prompts: save as-is
+    for (const value of [input.systemPromptMain, input.systemPromptSide]) {
+      if (value !== undefined && typeof value !== 'string') throw new BadRequestException('系统提示词必须是文本');
+    }
     if (input.systemPromptMain !== undefined) data.systemPromptMain = input.systemPromptMain;
     if (input.systemPromptSide !== undefined) data.systemPromptSide = input.systemPromptSide;
 
@@ -1611,6 +1615,7 @@ export class AdminService {
         ? await tx.aiSettings.update({ where: { id: 'default' }, data })
         : await tx.aiSettings.create({ data: { id: 'default', ...data } });
       validateFlash(settings);
+      requirePrompts(settings);
       if (existing && (existing.basicModel !== settings.basicModel || existing.advancedModel !== settings.advancedModel ||
           existing.basicBaseUrl !== settings.basicBaseUrl || existing.advancedBaseUrl !== settings.advancedBaseUrl)) {
         if (!data.basicApiKey || !data.advancedApiKey) throw new BadRequestException('切换供应商需重新填写两档密钥');

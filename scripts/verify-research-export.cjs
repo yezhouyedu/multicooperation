@@ -20,6 +20,8 @@ async function seed() {
   execFileSync('docker', ['exec','mc_review_1213_local','createdb','-U','postgres',database]);
   execFileSync(process.execPath,['node_modules/prisma/build/index.js','migrate','deploy'], {cwd:path.resolve(__dirname,'../apps/server')});
   await db.experimentConfig.upsert({ where:{id:'default'},create:{id:'default'},update:{} });
+  const prompts={systemPromptMain:'任务一\n',systemPromptSide:'任务二'};
+  await db.aiSettings.upsert({where:{id:'default'},create:{id:'default',...prompts},update:prompts});
   const groups = {
     '互补分工':'C1_divided_information C2_handoff_value C3_integration C4_complementary_roles C5_redundancy_boundary',
     '验证留痕':'V1_source_link V2_version_history V3_change_log V4_targeted_verification V5_avoid_full_recheck',
@@ -88,6 +90,12 @@ async function run(){
   const zip=await JSZip.loadAsync(fs.readFileSync(job.archivePath),{checkCRC32:true});
   const json=async name=>JSON.parse(await zip.file(name).async('string'));
   const manifest=await json('manifest.json');
+  assert.equal(manifest.analysis.schemaVersion,3);
+  assert.equal(manifest.aiConfigs.archived.length,1);
+  assert.deepEqual(manifest.aiConfigs.missing,[]);
+  const configPath=`ai_config/${manifest.aiConfigs.archived[0]}`;
+  assert.equal(await zip.file(`${configPath}/task1_system_prompt.txt`).async('string'),'任务一\n');
+  assert.equal(await zip.file(`${configPath}/task2_system_prompt.txt`).async('string'),'任务二');
   assert.equal((await json('variable_implementation_summary.json')).missingSource.length,0);
   assert.equal(zip.file(/^analysis\/.*\.csv$/).length,11);
   const dict=await zip.file('analysis/字段字典.md').async('string');
@@ -135,6 +143,24 @@ async function run(){
   assert.equal(csv['10'].filter(r=>r.draftAnswer==='草稿').length,9);
   assert.equal(csv['10'].filter(r=>r.answer==='0'&&r.displayed==='1').length,9);
   assert(csv['11'].some(r=>r.flag==='formal_dropout'));
+  if(process.env.AUDIT_TIMING==='1'){
+    const [s]=await exporter.loadSessions({sessionCodes:[sessions.find(s=>s.experimentSnapshot.aiEnabled).code]});
+    const id=s.aiMessages[0].participantId;
+    const times=()=>exporter.buildTimestamps(s,{id},'A');
+    const initial=times();
+    const main=s.experimentEvents.find(e=>e.eventType==='mainline_activity');
+    for(const [seconds,anchorType] of [[15,'side_return'],[18,'ai_response_end']]){
+      s.experimentEvents.push({...main,id:anchorType,serverTime:at(seconds),payload:{anchorType}});
+    }
+    const anchored=times();
+    s.experimentEvents=s.experimentEvents.filter(e=>e.eventType!=='main_area_returned');
+    const open=times();
+    console.log('Synthetic audit (ms)',{
+      restart:[initial,anchored].map(t=>t.sideSwitches[0].restart?.delayMs),
+      afterAI:[initial,anchored].map(t=>t.aiWaitWindows[0].returnDelayAfterAIResponseMs),
+      visit:[initial,open].map(t=>t.sideSwitches[0].durationMs)
+    });
+  }
   assert.equal((await exporter.loadSessions({includeIncompleteSessions:false})).length,8);
   const old = sessions.find(s=>s.experimentSnapshot.aiEnabled);
   await db.pairing.update({where:{id:old.pairings[0].id},data:{participantAId:null}});

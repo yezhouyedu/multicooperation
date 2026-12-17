@@ -41,6 +41,7 @@ const config = new (req('@nestjs/config').ConfigService)();
 const storage = new StorageService(config);
 const ai = new AiService(config, db, new ExperimentAuditService(db), storage);
 const originalFetch = global.fetch;
+const prompts={systemPromptMain:' task-1\n',systemPromptSide:'task-2\n'};
 let concurrent = 0, peak = 0, calls = 0;
 const rows = [];
 global.fetch = async (address, init) => {
@@ -49,6 +50,11 @@ global.fetch = async (address, init) => {
     return originalFetch(address, init);
   }
   const body = JSON.parse(init.body);
+  if (mode==='mock') {
+    const system=body.messages.filter(m=>m.role==='system');
+    assert.equal(system.length,1);
+    assert.equal(system[0].content,body.messages.at(-1).content==='side'?prompts.systemPromptSide:prompts.systemPromptMain);
+  }
   assert.equal(body.model, 'deepseek-flash');
   assert.ok(['enabled', 'disabled'].includes(body.thinking.type));
   assert.equal(body.reasoning_effort, body.thinking.type === 'enabled' ? 'high' : undefined);
@@ -84,13 +90,15 @@ async function user(i, profile) {
       companySequenceMethod: 'fixture', companySequenceSeed: code, companySequenceGeneratedAt: start,
       companySequence: [{ companyId: 'FLASHCO', sequenceIndex: 1 }], experimentRandomization: snapshot } },
     pairings: { create: { participantA: { create: { role: 'A' } }, participantB: { create: { role: 'B' } } } },
-    tasks: { create: { sortOrder: 1, sequenceIndex: 1, companyId: 'FLASHCO', aStartedAt: start, aDeadlineAt: new Date(+start + 300000) } },
+    tasks: { create: { sortOrder: 1, sequenceIndex: 1, companyId: 'FLASHCO', aStartedAt: start, aDeadlineAt: new Date(+start + 300000),
+      ...(mode==='mock' && i%8>=4 ? { bSequenceIndex:1, bAssignedAt:start } : {}) } },
     segmentStates: { create: { phase: 'FORMAL', segmentIndex: 1, type: 'WORK', startedAt: start, endsAt: new Date(+start + 1200000) } },
     sideTaskPlans: { create: { itemId: 'FLASHITEM', segmentIndex: 1, queueOrder: 1, dispatchMode: 'continuous', narrativeGroup: 'neutral_info' } },
   }, include: { pairings: true, tasks: true, sideTaskPlans: true } });
-  return { participantId: session.pairings[0].participantAId, sessionCode: code, phase: 'formal', segmentIndex: 1, role: 'A',
+  const role=mode==='mock' && i%8>=4?'B':'A';
+  return { participantId: session.pairings[0][`participant${role}Id`], sessionCode: code, phase: 'formal', segmentIndex: 1, role,
     taskAssignmentId: session.tasks[0].id, companyId: 'FLASHCO', contextType: 'main', aiLevel: level,
-    message: '材料称某公司营收增长，但未提供来源。请用三点说明如何核对证据，合计不超过80个汉字。',
+    message: mode==='mock'?(i%4>=2?'side':'main'):'材料称某公司营收增长，但未提供来源。请用三点说明如何核对证据，合计不超过80个汉字。',
     ...(i % 4 >= 2 ? { contextType: 'side', sideTaskPlanId: session.sideTaskPlans[0].id } : {}) };
 }
 async function run(input, size) {
@@ -110,6 +118,12 @@ async function run(input, size) {
   assert.equal(answer.content, text);
   assert.equal(answer.aiLevel, input.aiLevel);
   assert.equal(answer.inference.thinkingEnabled, input.aiLevel === 'ADVANCED');
+  if(mode==='mock') {
+    const text=input.contextType==='side'?prompts.systemPromptSide:prompts.systemPromptMain;
+    assert.equal(answer.inference.systemPromptHash,require('node:crypto').createHash('sha256').update(text).digest('hex'));
+    assert.equal(answer.inference.systemPromptLength,text.length);
+    assert.equal(answer.inference.promptAssemblyVersion,'admin_only_v2');
+  }
   const events = await db.experimentEvent.findMany({ where: { participantId: input.participantId, payload: { path: ['requestId'], equals: id } } });
   for (const type of ['ai_wait_started', 'ai_wait_ended']) assert.equal(events.filter(e => e.eventType === type).length, 1);
   assert.ok(!JSON.stringify(answer).includes('reasoning_content'));
@@ -165,13 +179,17 @@ async function ui(input) {
   assert.equal(await db.aiMessageLog.count({ where: { participantId: input.participantId } }), 2);
 }
 async function main() {
-  const settings = await db.aiSettings.upsert({ where: { id: 'default' }, create: { id: 'default', basicApiKey: 'synthetic', advancedApiKey: 'synthetic' }, update: {} });
+  const settings = await db.aiSettings.upsert({ where: { id: 'default' }, create: { id: 'default', basicApiKey: 'synthetic', advancedApiKey: 'synthetic', ...prompts }, update: paid?{}:prompts });
   const profile = aiProfile(settings);
   await db.aiProfile.upsert({ where: { id: profile.id }, create: profile, update: {} });
   await db.company.upsert({ where: { id: 'FLASHCO' }, create: { id: 'FLASHCO', name: '测试项目', sector: 'test', summary: '', tags: [], roundLabel: 'X', materials: [] }, update: {} });
   await db.sideTaskItem.upsert({ where: { id: 'FLASHITEM' }, create: { id: 'FLASHITEM', itemCode: 'FLASHITEM', poolType: '普通中性池', workSegment: 1, text: 'test', question: '?', optionA: 'A', optionB: 'B' }, update: {} });
   const sizes = mode === 'load' ? [20, 40] : mode === 'mock' ? [60] : [2];
   const users = await Promise.all(Array.from({ length: Math.max(...sizes) }, (_, i) => user(i, profile)));
+  if(mode==='mock') {
+    assert.equal(new Set(users.map(u=>`${u.role}:${u.contextType}:${u.aiLevel}`)).size,8);
+    await db.aiSettings.update({where:{id:'default'},data:{systemPromptMain:'different after pairing'}});
+  }
   if (mode.startsWith('browser') || mode === 'smoke') browser = await chromium.launch();
   if (mode.startsWith('browser')) await ui(users[0]);
   else if (mode === 'smoke') {
@@ -192,8 +210,13 @@ async function main() {
       if (errors.length) throw Error('Stopping load');
     }
   }
-  const report = await new ExportService(db, storage).createExportJob({ sessionCodes: users.map(u => u.sessionCode) });
+  const report = await new ExportService(db, storage).createExportJob({ sessionCodes: users.map(u => u.sessionCode), includeIncompleteSessions:true });
   assert.equal(report.job.status, 'completed');
+  if(mode==='mock') {
+    const csv=fs.readFileSync(path.join(report.job.outputDir,'analysis','08_AI交互.csv'),'utf8');
+    assert.equal(csv.split('admin_only_v2').length-1,calls);
+    for(const row of rows) assert(csv.includes(row.systemPromptHash));
+  }
   const files = fs.readdirSync(report.job.outputDir, { recursive: true }).filter(f => /\.jsonl?$/.test(f));
   let answers = 0, windows = 0;
   for (const file of files) {
