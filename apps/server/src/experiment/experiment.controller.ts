@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Headers, MessageEvent, Param, Post, Query, Sse, UseGuards } from '@nestjs/common';
 import { AdminAuthGuard } from '../admin/admin-auth.guard';
+import { PreFormalGuard } from './presence.controller';
 import { ParticipantRole, Prisma } from '@prisma/client';
 import { Observable } from 'rxjs';
 import { ExperimentService } from './experiment.service';
@@ -30,6 +31,7 @@ type RecordTimestampEventBody = {
 };
 
 @Controller('experiment')
+@UseGuards(PreFormalGuard)
 export class ExperimentController {
   constructor(
     private readonly experimentService: ExperimentService,

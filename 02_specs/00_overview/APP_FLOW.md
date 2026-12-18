@@ -1,5 +1,7 @@
 ﻿# APP_FLOW.md
 
+> 2026-12-18 晚 `presence_v1`：新配对至问卷与报酬确认监测连接，不把准备阶段当正式行为监测。首段开工前（含正式准备页及第一段指导）主动退出需二次确认，暂停双方；Admin → Session 概览 → 实验现场核对并终止，不重新匹配。断联 30/180 秒提醒，等待异常 5 分钟，恢复可继续。正式段原 A/B 退出流程不变；任一人退出整组排除。旧局不回填。见[监测方案](../03_execution/线上实验质量与行为监测方案.md)。
+
 > 2026-12-15：配对时为启用 AI 的新局冻结 `aiConfigVersion`。任务1/2 共用 `deepseek-flash`，按条件快照选择 BASIC 关闭思考、ADVANCED 开启 high 并允许图片。旧局不切换；不改变测试轮、工作段、问卷或计时。详见[验收报告](../06_resilience/DEEPSEEK_20261215.md)。
 
 > 2026-10-22界面定稿：测试轮总览逐字使用研究者《测试轮指导语.txt》，仅排版，不按A/B或Admin分钟数拼接；固定源见`apps/web/src/content/practice-instructions.ts`，逐字检查见`scripts/verify-practice-instructions.cjs`。退出入口仅在正式任务1主工作台顶部状态栏、网络状态左侧显示，任务2展开后隐藏、返回主界面后恢复；原二次确认与实验规则不变。

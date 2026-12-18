@@ -1,4 +1,5 @@
 import { sideTiming } from './side-timing';
+import type { Presence } from '../experiment/presence';
 import { AiService } from '../ai/ai.service';
 import { aiProfile, promptEvidence } from '../ai/flash';
 import {
@@ -154,7 +155,7 @@ export class ExportService {
       const counts = await analysis.write(outputDir);
       await this.storage.writeJson(join(outputDir, 'manifest.json'), {
         schemaVersion: 2,
-        analysis: { schemaVersion: 5, counts, dictionary: 'analysis/字段字典.md' },
+        analysis: { schemaVersion: 6, counts, dictionary: 'analysis/字段字典.md' },
         aiConfigs: await this.archivePrompts(outputDir, sessions),
         exportId,
         exportedAt: startedAt.toISOString(),
@@ -214,6 +215,7 @@ export class ExportService {
       where,
       orderBy: { createdAt: 'asc' },
       include: {
+        presence: true,
         pairings: {
           include: {
             participantA: {
@@ -976,6 +978,7 @@ export class ExportService {
         session.status === 'COMPLETED' ? session.updatedAt.toISOString() : null,
       status: session.status,
       runtimePhase: session.runtimePhase,
+      presence: session.presence ?? null,
       durations: {
         practiceRoleMinutes: snapshot.practiceTiming ?? null,
         practiceMinutes: this.durationMinutes(
@@ -1279,7 +1282,8 @@ export class ExportService {
     const quiz = session.questionnaireAnswers.filter(row => row.participantId === participantId && row.phase === 'PRACTICE')
       .map(row => this.parseObject(row.answers).passed);
     return {
-      schemaVersion: 5,
+      schemaVersion: 6,
+      presence: this.presenceVariables(session, participantId, role),
       ...formal,
       byPhase: { FORMAL: formal, PRACTICE: summarize('PRACTICE'), ALL: summarize('ALL') },
       participantId,
@@ -1392,7 +1396,7 @@ export class ExportService {
     const flag = (code: string, detail: string, reference?: string) =>
       tables.add('quality', { ...base, flag: code, detail, reference });
     tables.add('participants', {
-      ...base, ...v.treatments, ...v.ai, ...v.mainline, ...v.sideTask, ...v.timing,
+      ...base, ...v.treatments, ...v.ai, ...v.mainline, ...v.sideTask, ...v.timing, ...v.presence,
       ...v.questionnaire, phone: participant.phone, partnerParticipantId, qualityFlags: v.qualityFlags,
     });
     for (const code of v.qualityFlags) flag(code, '见 variables.json.qualityFlags 与 online_integrity.json');
@@ -3259,6 +3263,7 @@ export class ExportService {
     participantId: string,
   ) {
     const flags: string[] = [];
+    if (this.buildSessionIntegrityFlags(session).excludeTeamForExit) flags.push('exclude_team_for_exit');
     if (session.experimentEvents.some((event) => event.eventType === 'platform_service_interruption')) flags.push('platform_interruption_requires_review');
     if (session.status !== 'COMPLETED') flags.push('session_not_completed');
     const practice = session.questionnaireAnswers.some(
@@ -3277,12 +3282,50 @@ export class ExportService {
     return flags;
   }
 
+  private presenceVariables(session: SessionExportRecord, id: string, role: ParticipantRole | null) {
+    const data = session.presence?.data as Presence | undefined;
+    const own = session.integrityStates.find(i => i.participantId === id && i.hasFormalDropout);
+    const partner = session.integrityStates.some(i => i.participantId !== id && i.hasFormalDropout);
+    const quit = data?.quit;
+    const start = session.segmentStates.find(s => s.phase === 'FORMAL' && s.segmentIndex === 1)?.startedAt;
+    const ready = session.experimentEvents.find(e => e.eventType === 'formal_ready' && e.participantId === id)?.serverTime;
+    const barrier = session.experimentEvents.find(e => e.eventType === 'pre_segment_instruction_started' && e.segmentIndex === 1)?.serverTime;
+    const practiceEnd = session.experimentEvents.find(e => e.eventType === 'practice_completed')?.serverTime ?? session.practiceCompletedAt;
+    const cutoff = start?.getTime() ?? quit?.at ?? data?.stop?.at ?? Date.now();
+    const endWait = barrier?.getTime() ?? quit?.at ?? data?.stop?.at;
+    const wait = ready && endWait && endWait >= +ready ? (endWait - +ready) / 1000 : null;
+    const history = data?.history.filter(h => h.role === role) ?? [];
+    const gaps = history.filter(h => h.kind === '重连' && h.since && h.since < cutoff)
+      .map(h => Math.min(h.at, cutoff) - h.since!);
+    const last = role && data?.[role].last;
+    const open = !!(last && last + 30000 <= cutoff);
+    if (last && open) gaps.push(cutoff - last - 30000);
+    const observed = !!(data && last && (last <= cutoff || history.some(e => e.kind === '首次连接' && e.at <= cutoff)));
+    const reason = own?.formalDropoutReason ?? (quit?.role === role ? 'participant_confirmed_quit' : null);
+    return {
+      excludeTeamForExit: this.buildSessionIntegrityFlags(session).excludeTeamForExit,
+      formalStartedAt: start?.toISOString() ?? null,
+      preFormalDisconnected: observed ? gaps.length > 0 : null,
+      preFormalDisconnectCount: observed ? gaps.length : null,
+      preFormalDisconnectSeconds: observed ? gaps.reduce((a,b)=>a+b,0)/1000 : null,
+      preFormalDisconnectOpen: observed ? open : null,
+      formalReadyWaitSeconds: wait,
+      abnormalWaiting: data ? history.some(e=>e.kind === '异常等待') ||
+        !!(ready && practiceEnd && (endWait ?? Date.now()) - Math.max(+ready,+practiceEnd) >= 300000) : null,
+      exitPhase: own ? 'FORMAL_WORK' : quit?.role === role ? quit.phase : null, exitReason: reason,
+      terminationSource: own ? (reason === 'participant_confirmed_quit' ? 'participant' : 'system')
+        : quit?.role === role ? 'participant' : data?.stop ? 'admin' : null,
+      affectedByPartnerExit: partner || (!!quit && quit.role !== role) ? true : data || own ? false : null,
+    };
+  }
+
   private buildSessionIntegrityFlags(session: SessionExportRecord) {
     const states = session.integrityStates;
     const invalid = states.some((state) => state.hasInvalidInactivity);
     const offscreen = states.some((state) => state.hasOffscreenViolation);
     const connectionLoss = states.some((state) => state.hasConnectionLoss);
     const dropout = states.some((state) => state.hasFormalDropout);
+    const excluded = dropout || !!session.presence?.held || session.status === 'TERMINATED';
     const platformInterruption = session.experimentEvents.some((event) => event.eventType === 'platform_service_interruption');
     return {
       hasAnyParticipantInvalidInactivity: invalid,
@@ -3291,7 +3334,10 @@ export class ExportService {
       hasAnyParticipantFormalDropout: dropout,
       hasPlatformInterruption: platformInterruption,
       requiresPlatformReview: platformInterruption,
-      sessionDataUsable: !(invalid || offscreen || dropout || platformInterruption),
+      presenceVersion: session.presence ? 'presence_v1' : null,
+      excludeTeamForExit: excluded,
+      preFormalTerminated: session.presence?.closed ?? null,
+      sessionDataUsable: !(invalid || offscreen || excluded || platformInterruption),
     };
   }
 

@@ -54,6 +54,8 @@ function table(name: string, key: string[], fields: Record<string, string>) {
 }
 export const schema = {
   teams: table('01_团队信息', ['sessionCode'], {
+    presenceVersion: '配对后连接监测版本，旧局空', preFormalTerminated: '首次工作前经管理员确认终止',
+    excludeTeamForExit: '任一成员明确退出或整组终止，整组排除；0不代表有效',
     ...team, sessionId: '数据库场次 ID', status: '场次状态', createdAt: '场次创建', completedAt: '完成局最后更新',
     participantAId: 'A ID', participantBId: 'B ID', pairComplete: '双方账号仍有关联，非交卷标志',
     unlinkedAiMessages: '无法关联到场内成员的AI消息条数，不计个人表', ...treatment,
@@ -61,6 +63,13 @@ export const schema = {
     hasAnyParticipantFormalDropout: '任一人正式退出', requiresPlatformReview: '平台中断需复核',
   }),
   participants: table('02_参与者信息', participantKey, {
+    excludeTeamForExit: '整组退出排除标记，同01', formalStartedAt: '第一工作段实际开始时间',
+    preFormalDisconnected: '首次工作前曾失联，首次连接前不计', preFormalDisconnectCount: '正式前失联次数',
+    preFormalDisconnectSeconds: '超过30秒宽限部分累计到重连或观察截止', preFormalDisconnectOpen: '截止时仍断联',
+    formalReadyWaitSeconds: '本人正式准备至第一段指导开始或退出终止秒数，未闭合为空',
+    abnormalWaiting: '监测到单方等待满5分钟，正式准备扣除对方正常测试时间',
+    exitPhase: '本人退出阶段', exitReason: '本人退出原因', terminationSource: '本人退出或管理终止来源',
+    affectedByPartnerExit: '队友有明确退出证据，不据断联推测',
     ...sideEvidence, meanTimeToViewASeconds: '从A解锁到B查看线索的自然秒均值', meanBSubmitDelaySeconds: '从A解锁到B提交的自然秒均值',
     meanBInfoDelayFromGateMs: '相对校正门槛查看工作时差均值', meanBSubmitDelayFromGateMs: '相对校正门槛提交工作时差均值',
     ...person, phone: '登记手机号，按文本导入', partnerParticipantId: '搭档 ID', ...treatment,
@@ -187,7 +196,7 @@ export class ResearchTables {
     const dir = join(root, 'analysis');
     await mkdir(dir, { recursive: true });
     const counts: Record<string, number> = {};
-    const dictionary = ['# 科研分析表 v5', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
+    const dictionary = ['# 科研分析表 v6', '', '先按01的excludeTeamForExit排除整组，再查11复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除连接与等待、08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
     for (const [id, { name, fields, key }] of Object.entries(schema)) {
       const lines = this.data.get(id as keyof typeof schema)?.lines ?? [];
       counts[name] = lines.length;

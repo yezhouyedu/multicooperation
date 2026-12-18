@@ -1,4 +1,5 @@
 import { answerTiming } from '../recording/side-timing';
+import { lockPresence, requirePartner } from './presence';
 import {
   BadRequestException,
   Injectable,
@@ -278,6 +279,9 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
 
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {
+      await lockPresence(tx, sessionCode);
+      const latest = await tx.session.findUniqueOrThrow({ where: { code: sessionCode } });
+      if (latest.runtimePhase !== RuntimePhase.PRACTICE_QUIZ) throw new BadRequestException('当前不是测试题阶段');
       await this.startPracticePhase(tx, session.id, config, now);
     });
 
@@ -337,6 +341,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       // 双方可能同时提交测试题；锁住同一 session，确保第二个事务能看到
       // 第一个人的通过记录并只推进一次测试轮教学阶段。
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`practice-quiz:${sessionCode}`}))`;
+      await lockPresence(tx, sessionCode);
       await tx.questionnaireResponse.create({
         data: {
           sessionId: session.id,
@@ -514,6 +519,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       // 两名参与者通常会在 15 秒门槛到达后同时点击继续；串行化屏障，
       // 保证第二个事务能看到第一个完成记录并启动正式工作段。
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`pre-segment-instruction:${sessionCode}`}))`;
+      const presence = await lockPresence(tx, sessionCode);
       const session = await tx.session.findUnique({
         where: { code: sessionCode },
         include: {
@@ -603,6 +609,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         Boolean(pairing.participantBId && (completedIds.has(pairing.participantBId) || droppedB?.hasFormalDropout));
       if (!bothCompleted) return { ok: true, started: false, waiting: true };
 
+      if (workSegment === 1) requirePartner(presence, role, +now);
       await this.startFormalWorkSegmentTx(tx, session.id, session.currentSegmentIndex, config, now, workSegment === 1);
       const aNextTask = session.tasks.find((task) => task.phase === ExperimentPhase.FORMAL && !task.aSubmittedAt);
       if (aNextTask) {
@@ -2036,6 +2043,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       // 两名参与者常会在同一秒点击“已准备”。串行化同一 session 的屏障事务，
       // 避免两个事务都只看到自己的 ready 记录，最后把阶段错误地留在 waiting。
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-barrier:${sessionCode}`}))`;
+      const presence = await lockPresence(tx, sessionCode);
       const session = await tx.session.findUnique({
         where: { code: sessionCode },
         include: {
@@ -2175,6 +2183,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
           },
         });
       } else {
+        requirePartner(presence, participantId === pairing.participantAId ? 'A' : 'B', +now);
         await this.startPreSegmentInstructionTx(tx, session.id, 1, now, true);
       }
 
@@ -2192,6 +2201,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       const session = await tx.session.findUnique({
         where: { code: sessionCode },
         include: {
+          presence: { select: { held: true } },
           pairings: { include: { participantA: true, participantB: true } },
           tasks: { orderBy: [{ phase: 'asc' }, { sortOrder: 'asc' }] },
           segmentStates: true,
@@ -2200,7 +2210,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       });
 
       if (!session) throw new NotFoundException(`Session ${sessionCode} not found`);
-      if (session.runtimePhase === RuntimePhase.END || session.status === SessionStatus.COMPLETED || session.status === SessionStatus.TERMINATED) return;
+      if (session.presence?.held || session.runtimePhase === RuntimePhase.END || session.status === SessionStatus.COMPLETED || session.status === SessionStatus.TERMINATED) return;
 
       const now = new Date();
 
@@ -3011,6 +3021,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     let started = false;
 
     await this.prisma.$transaction(async (tx) => {
+      await lockPresence(tx, sessionCode);
       const session = await tx.session.findUnique({
         where: { code: sessionCode },
         include: { pairings: true },
@@ -3060,6 +3071,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`practice-clock:${sessionCode}:${participantId}`}))`;
+      await lockPresence(tx, sessionCode);
       const session = await tx.session.findUnique({
         where: { code: sessionCode },
         include: {
@@ -4150,6 +4162,9 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     participantId: string,
   ) {
     if (!config.activeQuestionnaireTemplate) return null;
+    if (session.status === SessionStatus.TERMINATED &&
+      (session.experimentSnapshot as {presenceVersion?: string} | null)?.presenceVersion &&
+      !session.segmentStates?.some(s => s.phase === 'FORMAL' && s.startedAt)) return null;
     if (session.runtimePhase === RuntimePhase.FORMAL_BREAK) {
       const segmentIndex = session.currentSegmentIndex;
       return {

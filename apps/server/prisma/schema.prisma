@@ -106,9 +106,20 @@ model Session {
   exportJobs           ExportJob[]
   experimentRun        ExperimentRun?              @relation(fields: [experimentRunId], references: [id], onDelete: SetNull)
   conditionSlot        ExperimentConditionSlot?
+  presence             SessionPresence?
 
   @@index([experimentRunId])
   @@index([experimentCondition])
+}
+
+// Separate from Session.updatedAt (exported as the end of the working period).
+model SessionPresence {
+  sessionId String   @id
+  session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  data      Json
+  held      Boolean  @default(false)
+  closed    Boolean  @default(false)
 }
 
 model Pairing {

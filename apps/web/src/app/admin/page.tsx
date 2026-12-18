@@ -1,6 +1,7 @@
 'use client';
 
 import { AdminSidefeedPanel } from '@/components/admin-sidefeed-panel';
+import { AdminMonitor } from '@/components/admin-monitor';
 import { AdminAiSettingsPanel } from '@/components/admin-ai-settings-panel';
 import { FinanceRecords, FinanceSettings } from '@/components/admin-finance';
 import { CompanyMaterialPanel } from '@/components/company-material-panel';
@@ -356,6 +357,7 @@ function SessionsTab() {
 
   return (
     <div className="space-y-5">
+      <AdminMonitor />
       <div className="rounded-xl border border-[#e5e6eb] bg-white p-5 shadow-sm">
         <div className="mb-3 flex items-center justify-between">
           <div className="font-bold text-[#1d2129]">全部 Session</div>

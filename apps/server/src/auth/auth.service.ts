@@ -253,7 +253,8 @@ export class AuthService {
         await tx.participant.update({ where: { id: participantBId }, data: { role: ParticipantRole.B } });
         await tx.session.update({
           where: { id: waitingSession.id },
-          data: { status: SessionStatus.MATCHED, runtimePhase: RuntimePhase.INSTRUCTION },
+          data: { status: SessionStatus.MATCHED, runtimePhase: RuntimePhase.INSTRUCTION,
+            presence: { create: { data: { A: {}, B: {}, history: [] } } } },
         });
 
         await this.initializeSessionData(tx, waitingSession.id, {
@@ -312,6 +313,7 @@ export class AuthService {
       : null;
     const experimentSnapshot = {
       ...this.buildExperimentSnapshot(config, conditionAssignment),
+      presenceVersion: 'presence_v1',
       instructionVersion: 'meeting12_20261210',
       taskFormVersion: 'meeting12_20261204_rev1216',
       bTimingVersion: reviewVersion,

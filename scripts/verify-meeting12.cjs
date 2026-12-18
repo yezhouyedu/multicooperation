@@ -115,6 +115,10 @@ async function main() {
   assert.deepEqual(session.randomizationAudit.experimentRandomization, session.experimentSnapshot);
   const { participantAId: a, participantBId: b } = session.pairings[0];
   const prefix = `/experiment/session/${code}`;
+  if (process.argv.includes('--presence')) {
+    await require('./verify-presence.cjs')({ db, app, browser, api, web, auth, session, a, b, prefix, ExportService });
+    return;
+  }
   const rows = (await finance('records')).filter(r => r.session === code);
   assert.equal(rows.length,2);
   assert(!JSON.stringify(rows).includes('TEST-PRIVATE'));

@@ -128,7 +128,7 @@ async function run(){
   const zip=await JSZip.loadAsync(fs.readFileSync(job.archivePath),{checkCRC32:true});
   const json=async name=>JSON.parse(await zip.file(name).async('string'));
   const manifest=await json('manifest.json');
-  assert.equal(manifest.analysis.schemaVersion,5);
+  assert.equal(manifest.analysis.schemaVersion,6);
   assert.equal(manifest.aiConfigs.archived.length,1);
   assert.deepEqual(manifest.aiConfigs.missing,[]);
   const configPath=`ai_config/${manifest.aiConfigs.archived[0]}`;

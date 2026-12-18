@@ -6,6 +6,7 @@ import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { AuthModule } from './auth/auth.module';
 import { ExperimentController } from './experiment/experiment.controller';
+import { PresenceController } from './experiment/presence.controller';
 import { ExperimentService } from './experiment/experiment.service';
 import { IdempotencyService } from './idempotency/idempotency.service';
 import { PrismaModule } from './prisma/prisma.module';
@@ -24,7 +25,7 @@ import { PlatformLivenessService } from './operations/platform-liveness.service'
     AdminModule,
     RecordingModule,
   ],
-  controllers: [AppController, ExperimentController],
+  controllers: [AppController, ExperimentController, PresenceController],
   providers: [AppService, ExperimentService, IdempotencyService, PlatformLivenessService],
 })
 export class AppModule {}

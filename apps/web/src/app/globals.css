@@ -2,6 +2,10 @@
 @import 'react-pdf/dist/Page/TextLayer.css';
 @import 'react-pdf/dist/Page/AnnotationLayer.css';
 
+body:has([data-presence]) main.h-screen {
+  height: calc(100dvh - var(--presence-height, 36px));
+}
+
 :root {
   --background: #f0f2f5;
   --foreground: #1d2129;

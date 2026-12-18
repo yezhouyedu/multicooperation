@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { SessionPresence } from '@/components/session-presence';
 
 export const metadata: Metadata = {
   title: "实验任务平台",
@@ -17,7 +18,7 @@ export default function RootLayout({
       className="h-full antialiased"
     >
       <body className="min-h-full flex flex-col">
-        {children}
+        <SessionPresence>{children}</SessionPresence>
       </body>
     </html>
   );
