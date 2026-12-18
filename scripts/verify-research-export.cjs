@@ -14,6 +14,8 @@ const runs = new (req('./dist/src/experiment/experiment-condition-assignment.ser
 const auth = new (req('./dist/src/auth/auth.service').AuthService)(db, {}, runs);
 const storage = new (req('./dist/src/recording/storage.service').StorageService)({ get: () => path.resolve(__dirname, '../output/research-export') });
 const exporter = new (req('./dist/src/recording/export.service').ExportService)(db, storage);
+const runtime = new (req('./dist/src/experiment/experiment.service').ExperimentService)(db, {});
+const admin = new (req('./dist/src/admin/admin.service').AdminService)(db, runs);
 const { schema } = req('./dist/src/recording/research-tables');
 const at = seconds => new Date(Date.UTC(2026,0,2) + seconds * 1000);
 async function seed() {
@@ -43,6 +45,41 @@ async function seed() {
     await db.participant.create({data:{phone}});
     await auth.login(phone);
   }
+}
+async function verifySchedules(sessions) {
+  const before = (await admin.getExperimentConfig()).config;
+  const st = before.sideTask;
+  assert.deepEqual([st.continuousIntervalSec, st.continuousJitterSec], [30, 5]);
+  await assert.rejects(admin.saveExperimentConfig({sideTask:{...st, continuousIntervalSec:45}}), /40题/);
+  await assert.rejects(admin.saveExperimentConfig({sideTask:{...st, continuousJitterSec:15}}), /乱序/);
+  await assert.rejects(admin.saveExperimentConfig({sideTask:{...st, sideTaskContinuousIntervalSec:29}}), /版本/);
+  const test = {...st, continuousIntervalSec:28, continuousJitterSec:0, holdSec:0, fadeSec:0};
+  await admin.saveExperimentConfig({sideTask:test});
+  assert.deepEqual((await admin.getExperimentConfig()).config, {...before,sideTask:test});
+  const config = await db.experimentConfig.findUniqueOrThrow({where:{id:'default'}});
+  for (const s of sessions) {
+    assert.equal(s.experimentSnapshot.sideSchedule.version,'formal40_v2');
+    // Roll back runtime state so the independent timing fixture below remains deterministic.
+    await assert.rejects(db.$transaction(async tx => {
+      for (const index of [1,3,5]) {
+        await runtime.startFormalWorkSegmentTx(tx,s.id,index,{...config,workDurationMinutes:21},at(0));
+        const state = await tx.session.findUniqueOrThrow({where:{id:s.id}});
+        assert.equal(+state.currentSegmentEnds,+at(1200));
+        const rows = await tx.sideTaskPlan.findMany({where:{sessionId:s.id,segmentIndex:index},include:{item:true},orderBy:{queueOrder:'asc'}});
+        assert.equal(rows.length,40);
+        assert.equal(rows.filter(r=>r.item.poolType==='合作叙事池').length,s.experimentSnapshot.narrativeGroup==='coop_narrative'?20:0);
+        rows.forEach((r,i)=>{
+          const seconds=(r.scheduledAt-at(0))/1000;
+          assert(Math.abs(seconds-30*i)<=(i===0||i===39?0:5));
+          assert(seconds>=0 && seconds<1200);
+        });
+      }
+      throw Error('fixture rollback');
+    },{timeout:30000}), /fixture rollback/);
+  }
+  await admin.saveExperimentConfig({sideTask:st});
+  assert.deepEqual((await admin.getExperimentConfig()).config,before);
+  console.log('27 work segments: 1080 in-window plans, fixed endpoints, pool balance, Admin isolation and frozen settings passed');
 }
 async function observe(s) {
   const sessionId=s.id, {participantAId:a,participantBId:b}=s.pairings[0];
@@ -84,13 +121,14 @@ async function run(){
   await seed();
   const sessions=await db.session.findMany({include:{pairings:true,tasks:true,sideTaskPlans:true}});
   assert.deepEqual(sessions.map(s=>s.experimentCondition).sort(),Array.from({length:9},(_,i)=>`A${i}`));
+  await verifySchedules(sessions);
   for(const s of sessions) await observe(s);
   const {job}=await exporter.createExportJob();
   assert.equal(job.status,'completed',job.errorMessage);
   const zip=await JSZip.loadAsync(fs.readFileSync(job.archivePath),{checkCRC32:true});
   const json=async name=>JSON.parse(await zip.file(name).async('string'));
   const manifest=await json('manifest.json');
-  assert.equal(manifest.analysis.schemaVersion,4);
+  assert.equal(manifest.analysis.schemaVersion,5);
   assert.equal(manifest.aiConfigs.archived.length,1);
   assert.deepEqual(manifest.aiConfigs.missing,[]);
   const configPath=`ai_config/${manifest.aiConfigs.archived[0]}`;
@@ -141,6 +179,9 @@ async function run(){
   assert(csv['08'].every(r=>r.question==="'=1+1"&&r.response==='回复,\n"正文"'&&r.firstVisibleLatencyMs==='42'));
   assert(!csv['10'].some(r=>r.itemCode==='Q2'&&r.answer));
   assert.equal(csv['10'].filter(r=>r.draftAnswer==='草稿').length,9);
+  assert(csv['10'].some(r=>r.responseState==='no_record'));
+  assert(csv['04'].filter(r=>!r.submittedAt).every(r=>r.rightCensored==='1' && !r.exitedAt && r.observedUntil));
+  assert(csv['03'].every(r=>r.scheduleVersion==='formal40_v2' && r.intervalSec==='30' && r.jitterSec==='5'));
   assert.equal(csv['10'].filter(r=>r.answer==='0'&&r.displayed==='1').length,9);
   assert(csv['11'].some(r=>r.flag==='formal_dropout'));
   if(process.env.AUDIT_TIMING==='1'){

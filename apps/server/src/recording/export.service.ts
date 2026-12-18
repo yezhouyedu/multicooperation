@@ -154,7 +154,7 @@ export class ExportService {
       const counts = await analysis.write(outputDir);
       await this.storage.writeJson(join(outputDir, 'manifest.json'), {
         schemaVersion: 2,
-        analysis: { schemaVersion: 4, counts, dictionary: 'analysis/字段字典.md' },
+        analysis: { schemaVersion: 5, counts, dictionary: 'analysis/字段字典.md' },
         aiConfigs: await this.archivePrompts(outputDir, sessions),
         exportId,
         exportedAt: startedAt.toISOString(),
@@ -464,6 +464,26 @@ export class ExportService {
     };
   }
 
+  private surveyEvidence(session: SessionExportRecord, participantId: string, index: number) {
+    const matches = (r: { participantId: string | null; segmentIndex: number | null }) =>
+      r.participantId === participantId && r.segmentIndex === index;
+    const events = session.experimentEvents.filter(e => matches(e) && e.eventType.startsWith('survey_'));
+    const failed = events.filter(e => e.eventType === 'survey_submit_failed');
+    const actions = events.filter(e => e.eventType !== 'survey_deadline_unsubmitted');
+    const deadline = events.find(e => e.eventType === 'survey_deadline_unsubmitted');
+    const tracked = !!this.snapshotValue(session, 'surveyRecordingVersion') || events.length > 0;
+    return {
+      responseState: session.questionnaireAnswers.some(matches) ? 'submitted'
+        : session.questionnaireDrafts.some(matches) ? 'draft_only'
+        : actions.length ? 'activity_only' : 'no_record',
+      surveyOpenedAt: events.find(e => e.eventType === 'survey_opened')?.serverTime.toISOString() ?? null,
+      submitAttemptCount: tracked ? events.filter(e => e.eventType === 'survey_submit_attempt').length : null,
+      submitFailureCount: tracked ? failed.length : null,
+      lastSubmitFailure: this.payloadString(failed.at(-1)?.payload ?? null, 'reason'),
+      deadlineUnsubmittedAt: deadline?.serverTime.toISOString() ?? null,
+    };
+  }
+
   private async writeQuestionnaires(
     participantDir: string,
     session: SessionExportRecord,
@@ -516,7 +536,7 @@ export class ExportService {
               ?.startedAt?.toISOString() ?? null,
           submittedAt: row?.submittedAt?.toISOString() ?? null,
           answers: row?.answers ?? null,
-          responseState: row ? 'submitted' : draft ? 'draft_only' : 'never_started',
+          ...this.surveyEvidence(session, participantId, segmentIndex),
           draftAnswers: !row ? draft?.answers ?? null : null,
           draftFirstStartedAt: draft?.firstStartedAt?.toISOString() ?? null,
           draftLastSavedAt: draft?.lastSavedAt?.toISOString() ?? null,
@@ -543,7 +563,7 @@ export class ExportService {
         kind: 'post_survey',
         submittedAt: postSurvey?.submittedAt?.toISOString() ?? null,
         answers: postSurvey?.answers ?? null,
-        responseState: postSurvey ? 'submitted' : postSurveyDraft ? 'draft_only' : 'never_started',
+        ...this.surveyEvidence(session, participantId, 99),
         draftAnswers: !postSurvey ? postSurveyDraft?.answers ?? null : null,
         draftFirstStartedAt: postSurveyDraft?.firstStartedAt?.toISOString() ?? null,
         draftLastSavedAt: postSurveyDraft?.lastSavedAt?.toISOString() ?? null,
@@ -1142,6 +1162,7 @@ export class ExportService {
         ...this.reviewTiming(session, task),
         bCanSubmitAt: task.bCanSubmitAt?.toISOString() ?? null,
         bViewedAInfoAt: task.bViewedAInfoAt?.toISOString() ?? null,
+        ...this.handoffEvidence(session, task.id),
         bViewedAMaterialsAt: task.bViewedAMaterialsAt?.toISOString() ?? null,
         bAOriginalMaterialsVisibleMs: aMaterialExposure.visibleMs,
         bAOriginalMaterialsVisibleQualityFlags: aMaterialExposure.qualityFlags,
@@ -1206,14 +1227,8 @@ export class ExportService {
         item.participantId === participantId &&
         item.phase === ExperimentPhase.FORMAL,
     );
-    const formalQuestionnaireDrafts = session.questionnaireDrafts.filter(
-      (item) => item.participantId === participantId && item.phase === ExperimentPhase.FORMAL,
-    );
-    const questionnaireResponseState = (segmentIndex: number) => formalQuestionnaires.some((row) => row.segmentIndex === segmentIndex)
-      ? 'submitted'
-      : formalQuestionnaireDrafts.some((row) => row.segmentIndex === segmentIndex)
-        ? 'draft_only'
-        : 'never_started';
+    const questionnaireResponseState = (segmentIndex: number) =>
+      this.surveyEvidence(session, participantId, segmentIndex).responseState;
     const questionnairePayload = (segmentIndex: number) => {
       const value = formalQuestionnaires.find(
         (row) => row.segmentIndex === segmentIndex,
@@ -1264,7 +1279,7 @@ export class ExportService {
     const quiz = session.questionnaireAnswers.filter(row => row.participantId === participantId && row.phase === 'PRACTICE')
       .map(row => this.parseObject(row.answers).passed);
     return {
-      schemaVersion: 4,
+      schemaVersion: 5,
       ...formal,
       byPhase: { FORMAL: formal, PRACTICE: summarize('PRACTICE'), ALL: summarize('ALL') },
       participantId,
@@ -1272,6 +1287,9 @@ export class ExportService {
       role,
       displayRole: this.displayRole(role),
       treatments: {
+        sideSchedule: this.snapshotValue(session, 'sideSchedule'),
+        handoffVersion: this.snapshotValue(session, 'handoffVersion'),
+        surveyRecordingVersion: this.snapshotValue(session, 'surveyRecordingVersion'),
         instructionVersion: this.snapshotValue(session, 'instructionVersion'),
         taskFormVersion: this.snapshotValue(session, 'taskFormVersion'),
         bTimingVersion: this.snapshotValue(session, 'bTimingVersion'),
@@ -1352,6 +1370,18 @@ export class ExportService {
     };
   }
 
+  private handoffEvidence(session: SessionExportRecord, taskId: string) {
+    const event = session.experimentEvents?.find(e => e.taskAssignmentId === taskId &&
+      e.eventType === 'b_handoff_rendered' && e.participantId && e.participantId === session.pairings[0]?.participantBId);
+    const payload = this.parseObject(event?.payload);
+    return {
+      handoffRenderedAt: event?.serverTime.toISOString() ?? null,
+      handoffRenderedVersion: payload.version ?? null,
+      handoffRowCount: payload.rowCount ?? null,
+      handoffMissingCount: payload.missingCount ?? null,
+    };
+  }
+
   private addResearchRows(
     tables: ResearchTables, session: SessionExportRecord, participant: ParticipantExportRecord,
     partnerParticipantId: string | undefined, v: ReturnType<ExportService['buildVariables']>,
@@ -1393,7 +1423,14 @@ export class ExportService {
     for (const [i, segment] of ts.formalWorkSegments.entries()) {
       const rows = side.filter(r => r.segmentIndex === segment.segmentIndex);
       const instruction = v.instructions.bySegment[i];
+      const schedule = this.parseObject(v.treatments.sideSchedule);
+      const within = (r: typeof rows[number]) => !!(segment.startedAt && segment.plannedEndsAt && r.scheduledAt
+        && Date.parse(r.scheduledAt) >= Date.parse(segment.startedAt) && Date.parse(r.scheduledAt) < Date.parse(segment.plannedEndsAt));
+      const scheduledInWindow = segment.startedAt && segment.plannedEndsAt ? rows.filter(within).length : null;
       tables.add('segments', {
+        scheduleVersion: schedule.version, intervalSec: schedule.sideTaskContinuousIntervalSec,
+        jitterSec: schedule.sideTaskContinuousJitterSec, batchTriggerSec: schedule.sideTaskBatchTriggerSec,
+        scheduledInWindow,
         ...base, ...segment, ...instruction, aiLevel: this.segmentAiLevel(session, i+1),
         themeLabel: this.themeForSegment(session, i+1),
         companiesStarted: timelines.filter(t => t.workSegment === i+1).length,
@@ -1410,6 +1447,10 @@ export class ExportService {
         segment.validMainMs! + segment.validSideMs! !== segment.validDurationMs))
         flag('time_balance', '时长分解不平衡', String(i+1));
       if (rows.length !== 40) flag('side_plan_size', `本段有${rows.length}个计划，核对版本`, String(i+1));
+      if (scheduledInWindow !== null && scheduledInWindow !== rows.length)
+        flag('side_schedule_window', `段内计划${scheduledInWindow}/${rows.length}，核对提前、越界或未排程`, String(i+1));
+      if (segment.actualCompletedAt && rows.some(r => !r.releaseEventAt))
+        flag('side_personal_release_gap', `个人到达事件${rows.filter(r => r.releaseEventAt).length}/${rows.length}，不推定已阅读`, String(i+1));
     }
     for (const row of side) {
       const value = v.treatments.sideCorrectPoints;
@@ -1457,7 +1498,11 @@ export class ExportService {
     for (const index of [0,2,4,6,99]) {
       const responses = session.questionnaireAnswers.filter(r => r.participantId === participantId && r.segmentIndex === index);
       const draft = session.questionnaireDrafts.find(r => r.participantId === participantId && r.segmentIndex === index);
-      if (!responses.length && index !== 0) flag(draft ? 'survey_draft_only' : 'survey_no_record', '没有提交记录，可能尚未到达', String(index));
+      const evidence = index === 0 ? { responseState: responses.length ? 'submitted' : 'no_record' }
+        : this.surveyEvidence(session, participantId, index);
+      if (!responses.length && index !== 0) flag(`survey_${evidence.responseState}`,
+        draft ? '仅有草稿，非正式答卷' : evidence.responseState === 'activity_only'
+          ? '有页面操作证据，无正式答卷' : '无操作或答卷证据，不能推断主动跳过', String(index));
       for (let i = 0; i < Math.max(1, responses.length); i++) {
         const row = responses[i];
         const payload = this.parseObject(row?.answers);
@@ -1472,7 +1517,7 @@ export class ExportService {
           const item = items.find(q => (q?.code ?? q?.id) === itemCode);
           tables.add('surveys', {
             ...base, segmentIndex: index, attemptNo: row ? i+1 : 0, itemCode,
-            responseState: row ? 'submitted' : draft ? 'draft_only' : 'never_started',
+            ...evidence,
             templateId: row?.templateId ?? draft?.templateId, templateVersion: payload.templateVersion, templateItemsSource,
             displayed: itemCode && displayed.length ? displayed.includes(itemCode.replace(/__followup$/, '')) : null,
             prompt: item?.prompt ?? item?.text ?? item?.label,
@@ -2715,11 +2760,15 @@ export class ExportService {
     const sideSwitches: Array<Record<string, unknown>> = [];
     const visits: Array<{ start: number; end: number }> = [];
     const assigned: Array<{ start: number; end: number; taskId: string; switchId: string }> = [];
+    const observedEnd = Math.max(0, ...workIntervals.map(w => w.end));
     const windows = session.tasks.filter(t => t.phase === 'FORMAL' && this.taskTouchesParticipant(t, role))
       .flatMap(t => {
         const start = role === 'A' ? t.aStartedAt : this.bAssignedAtDate(session, t.id);
-        const end = (role === 'A' ? t.aSubmittedAt : t.bCompletedAt) ?? t.frozenAt;
-        return start && end && end > start ? [{ start: +start, end: +end, id: t.id }] : [];
+        const submitted = role === 'A' ? t.aSubmittedAt : t.bCompletedAt;
+        const end = submitted ?? (role === 'A' ? t.frozenAt : null);
+        // A's freeze is not B's exit. Bound an open assignment by observed work, never invent a submission.
+        const until = end ? +end : observedEnd;
+        return start && until > +start ? [{ start: +start, end: until, id: t.id, censored: !end }] : [];
       });
     const qualityFlags = new Set<string>();
     const mainlineActivities = events
@@ -2767,11 +2816,19 @@ export class ExportService {
         (visitId || ((!next || e.serverTime < next.serverTime) &&
           (!event.taskAssignmentId || !e.taskAssignmentId || e.taskAssignmentId === event.taskAssignmentId))));
       if (returned) used.add(returned.id);
-      if (!returned) qualityFlags.add('unclosed_side_interval');
       const main = mainlineActivities.find(a => a.segmentIndex === event.segmentIndex && Date.parse(a.at) > +event.serverTime);
       const endTime = returned ? +returned.serverTime :
         Math.min(next?.serverTime.getTime() ?? Infinity, main ? Date.parse(main.at) : Infinity, segmentInterval.end);
+      const late = !returned && visitId && endTime === segmentInterval.end
+        && formalWorkSegments.some(s => s.segmentIndex === segmentInterval.segmentIndex && s.actualCompletedAt)
+        ? sideEvents.slice(index + 1).find(e => e.eventType === 'main_area_returned' && !used.has(e.id)
+          && +e.serverTime > endTime && this.payloadString(e.payload, 'visitId') === visitId
+          && ['unmount', 'pagehide'].includes(this.payloadString(e.payload, 'source') ?? ''))
+        : null;
+      if (late) used.add(late.id);
+      if (!returned && !late) qualityFlags.add('unclosed_side_interval');
       const source = returned ? this.payloadString(returned.payload, 'source') ?? 'return_event'
+        : late ? 'segment_end_late_close'
         : endTime === next?.serverTime.getTime() ? 'next_entry_cutoff'
         : main && endTime === Date.parse(main.at) ? 'main_activity_cutoff' : 'segment_or_export_cutoff';
       const explicit = !!returned && !['pagehide', 'unmount'].includes(source);
@@ -2832,7 +2889,9 @@ export class ExportService {
         a.taskAssignmentId === target) : null;
       sideSwitches.push({
         switchId: event.id,
-        visitId, closeEventId: returned?.id ?? null, intervalEndAt: new Date(endTime).toISOString(),
+        visitId, closeEventId: returned?.id ?? late?.id ?? null, intervalEndAt: new Date(endTime).toISOString(),
+        lateCloseMs: late ? +late.serverTime - endTime : null,
+        censoredTaskIds: windows.filter(w => w.censored && taskIds.has(w.id)).map(w => w.id),
         assignedTaskIds: [...taskIds], unassignedMs, firstMainEventId: restartActivity?.eventId ?? null,
         companyId: event.companyId,
         taskAssignmentId: event.taskAssignmentId,
@@ -2921,10 +2980,12 @@ export class ExportService {
         const bAssignedAt = this.bAssignedAtDate(session, task.id);
         const enteredAt =
           role === ParticipantRole.A ? task.aStartedAt : bAssignedAt;
-        const exitedAt =
+        const recordedExit =
           role === ParticipantRole.A
             ? (task.aSubmittedAt ?? task.frozenAt)
-            : (task.bCompletedAt ?? task.frozenAt);
+            : task.bCompletedAt;
+        const window = windows.find(w => w.id === task.id);
+        const exitedAt = recordedExit ?? (window?.censored ? new Date(window.end) : null);
         const first = this.taskFirstSeenSegment(session, task, role);
         if (first === null) qualityFlags.add('unknown_company_start_segment');
         const wallMs = enteredAt && exitedAt && exitedAt >= enteredAt ? +exitedAt - +enteredAt : null;
@@ -2965,7 +3026,9 @@ export class ExportService {
           ),
           enteredAt: enteredAt?.toISOString() ?? null,
           ...(role === 'B' ? { bReview: this.reviewTiming(session, task) } : {}),
-          exitedAt: exitedAt?.toISOString() ?? null,
+          exitedAt: recordedExit?.toISOString() ?? null,
+          observedUntil: exitedAt?.toISOString() ?? null,
+          rightCensored: window?.censored ?? null,
           sideMs: companySideMs,
           mainMs:
             companyTotalMs === null || companySideMs === null
@@ -2990,7 +3053,7 @@ export class ExportService {
     if (workIntervals.length < 3)
       qualityFlags.add('missing_work_segment_boundary');
     return {
-      schemaVersion: 3,
+      schemaVersion: 4,
       generatedAt: new Date().toISOString(),
       sessionCode: session.code,
       participantId,
@@ -3355,7 +3418,16 @@ export class ExportService {
 
   private sideEvidence(rows: ReturnType<ExportService['buildSideResponses']>) {
     const gradable = rows.filter(r => r.answeredAt && r.isCorrect !== null);
+    const counts = (pool: string) => {
+      const items = rows.filter(r => r.poolType === pool);
+      return { planned: items.length, shared: items.filter(r => r.releasedAt).length,
+        personal: items.filter(r => r.releaseEventAt).length, detail: items.filter(r => r.firstViewedAt).length,
+        answered: items.filter(r => r.answeredAt).length };
+    };
     return {
+      sharedReleaseCount: rows.filter(r => r.releasedAt).length,
+      detailViewedCount: rows.filter(r => r.firstViewedAt).length,
+      coopExposure: counts('合作叙事池'), neutralExposure: counts('普通中性池'),
       personalReleaseCount: rows.filter(r => r.releaseEventAt).length,
       sharedOnlyCount: rows.filter(r => r.releaseSource === 'shared_only').length,
       gradableCount: gradable.length,

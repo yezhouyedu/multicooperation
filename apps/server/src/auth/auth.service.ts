@@ -14,6 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { aiProfile } from '../ai/flash';
 import { challenge, FinanceSubmission, storeFinance } from './finance';
 import { reviewVersion } from '../experiment/b-review';
+import { freezeSchedule } from '../experiment/side-schedule';
 import { ExperimentAuditService } from '../recording/experiment-audit.service';
 import { ExperimentConditionAssignmentService } from '../experiment/experiment-condition-assignment.service';
 import {
@@ -60,6 +61,9 @@ const COOP_SUBTYPES: Record<string, string[]> = {
 };
 
 type ExperimentSnapshot = {
+  sideSchedule: ReturnType<typeof freezeSchedule>;
+  handoffVersion: string;
+  surveyRecordingVersion: string;
   aiConfigVersion?: string;
   experimentMode: ExperimentMode;
   experimentCondition: ExperimentCondition | null;
@@ -658,6 +662,9 @@ export class AuthService {
       upgradeCohort,
       practiceAiState: segmentAiStates[1],
       practiceTiming: { A: config?.practiceADurationMinutes ?? 5, B: config?.practiceBDurationMinutes ?? 5 },
+      sideSchedule: freezeSchedule(config),
+      handoffVersion: 'six_rows_v2',
+      surveyRecordingVersion: 'survey_events_v1',
       segmentAiStates,
       sideDispatchMode,
       narrativeGroup,

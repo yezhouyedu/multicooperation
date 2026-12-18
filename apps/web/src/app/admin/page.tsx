@@ -1043,7 +1043,7 @@ function ConfigTab() {
     if (!config) return;
     const currentConfig = config;
     setStatus('保存中...');
-    await fetch(`${serverBaseUrl}/admin/experiment-config`, {
+    const response = await fetch(`${serverBaseUrl}/admin/experiment-config`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1064,6 +1064,7 @@ function ConfigTab() {
         feedbackNotificationDurationSec: currentConfig.feedbackNotificationDurationSec,
       }),
     });
+    if (!response.ok) return setStatus((await response.json()).message ?? '保存失败');
     setStatus('已保存');
     await load();
   }
@@ -1419,7 +1420,7 @@ function QuestionnaireConfigTab() {
   async function save() {
     if (!config?.questionnaireTemplate) return;
     setStatus('保存中...');
-    await fetch(`${serverBaseUrl}/admin/experiment-config`, {
+    const response = await fetch(`${serverBaseUrl}/admin/experiment-config`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1440,6 +1441,7 @@ function QuestionnaireConfigTab() {
         feedbackNotificationDurationSec: config.feedbackNotificationDurationSec,
       }),
     });
+    if (!response.ok) return setStatus((await response.json()).message ?? '保存失败');
     setStatus('已保存');
     await load();
   }

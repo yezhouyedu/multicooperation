@@ -12,6 +12,7 @@ import { OnlineIntegrityGuard, requestExperimentQuit } from '@/components/online
 import { idempotencyHeaders } from '@/lib/idempotency';
 import { useSessionRuntime, useTaskDraft, type CompanyData, type MaterialItem } from '@/lib/session-runtime';
 import { useBAOriginalMaterialExposure } from '@/lib/use-b-a-material-exposure';
+import { recordTimestampEvent } from '@/lib/timestamp-events';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -45,7 +46,12 @@ function normalizeADraft(payload: unknown): NormalizedADraft {
     : [];
 
   return {
-    materialClues,
+    materialClues: Array.from({ length: 6 }, (_, i) => {
+      const materialName = String(i + 1);
+      return materialClues.find(row => row.materialName === materialName) ?? {
+        materialName, opportunityStatus: '', riskStatus: '', opportunityEvidence: '', riskEvidence: '',
+      };
+    }),
     noteTypes: Array.isArray(data.noteTypes) ? data.noteTypes.map(String) : [],
     handoffMemo: String(data.handoffMemo ?? ''),
   };
@@ -68,7 +74,7 @@ export default function WorkspaceBPage() {
     pendingDraftCount,
   } = useSessionRuntime();
   const currentTaskId = runtime?.currentTask?.id;
-  const { draft: diligenceDraftPayload, refresh: refreshDiligenceDraft } = useTaskDraft(
+  const { draft: diligenceDraftPayload, loading: loadingShared, refresh: refreshDiligenceDraft } = useTaskDraft(
     bootstrap?.sessionCode,
     runtime?.phase === 'formal_work' && runtime.aInfoUnlocked && runtime.bHasViewedAInfo ? currentTaskId : undefined,
     'A',
@@ -125,7 +131,6 @@ export default function WorkspaceBPage() {
     });
     if (!res.ok) return void refresh();
     setActiveSidebarKey('diligence-info');
-    await refreshDiligenceDraft();
     await refresh();
   }
 
@@ -140,10 +145,23 @@ export default function WorkspaceBPage() {
 
   const company = runtime?.currentTask?.company;
   const diligenceDraft = useMemo(() => normalizeADraft(diligenceDraftPayload), [diligenceDraftPayload]);
-  const highlightedClues = useMemo(
-    () => diligenceDraft.materialClues.filter((row) => row.opportunityStatus === 'HAS' || row.riskStatus === 'HAS'),
-    [diligenceDraft.materialClues],
-  );
+  const sharedReady = !!currentTaskId && (diligenceDraftPayload as { sharedTaskId?: string } | null)?.sharedTaskId === currentTaskId;
+  const renderedTask = useRef<string | null>(null);
+  useEffect(() => {
+    if (!bootstrap || !runtime?.aInfoUnlocked || !runtime.bHasViewedAInfo || activeSidebarKey !== 'diligence-info'
+      || !sharedReady || !currentTaskId || renderedTask.current === currentTaskId || redirectPath) return;
+    renderedTask.current = currentTaskId;
+    const rows = diligenceDraft.materialClues;
+    void recordTimestampEvent({
+      sessionCode: bootstrap.sessionCode, participantId: bootstrap.participantId, role: 'B',
+      eventType: 'b_handoff_rendered', phase: 'formal', segmentIndex: runtime.segmentIndex, taskAssignmentId: currentTaskId,
+      payload: {
+        version: 'six_rows_v2', rowCount: rows.length,
+        missingCount: rows.reduce((n, r) => n + Number(!r.opportunityStatus) + Number(!r.riskStatus), 0),
+        clientEventId: `handoff:${currentTaskId}:six_rows_v2`,
+      },
+    }).then(ok => { if (!ok && renderedTask.current === currentTaskId) renderedTask.current = null; });
+  }, [activeSidebarKey, bootstrap, currentTaskId, diligenceDraft, redirectPath, runtime, sharedReady]);
 
   useEffect(() => {
     if (!runtime?.aInfoUnlocked || !currentTaskId) return;
@@ -210,15 +228,9 @@ export default function WorkspaceBPage() {
     enabled: runtime?.phase === 'formal_work',
   });
   const isPractice = runtime?.phase === 'practice';
-  const waitingForA = !runtime?.currentTask?.aSubmittedAt;
   const bReviewGateMessage = isPractice ? '测试轮不显示本信息'
-    : taskCountdown
-      ? waitingForA
-        ? `距满足最低处理时长还有 ${taskCountdownLabel}，还需等待 A 提交。`
-        : `${taskCountdownLabel} 后可查看 A 的任务结果并提交。`
-      : waitingForA ? 'A 尚未提交任务结果，请稍候。' : '正在同步 A 的任务结果，请稍候。';
-  const lockedResultMessage = !isPractice && !waitingForA && taskCountdown
-    ? `A 的任务结果已送达，将于 ${taskCountdownLabel} 后解锁。` : bReviewGateMessage;
+    : runtime?.bCanSubmit ? '可提交' : taskCountdown ? `${taskCountdownLabel}后可提交` : '暂不可提交，请稍后';
+  const lockedResultMessage = isPractice ? '测试轮不显示本信息' : 'A的任务结果尚未同步，请稍后';
 
   const diligenceTabContent = !runtime?.aInfoUnlocked ? (
     <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-dashed border-[#c9cdd4] bg-gray-50 p-6 text-center text-sm text-[#86909c]">
@@ -226,7 +238,7 @@ export default function WorkspaceBPage() {
     </div>
   ) : !runtime.bHasViewedAInfo ? (
     <div className="flex min-h-[260px] flex-col items-center justify-center rounded-xl border border-[#bfd8ff] bg-[#f7fbff] p-6 text-center text-sm text-[#4e5969]">
-      <div className="mb-2 text-base font-bold text-[#1d2129]">A的任务结果已送达</div>
+      <div className="mb-2 text-base font-bold text-[#1d2129]">A的任务结果已同步</div>
       <div className="mb-5 max-w-md leading-7">你现在可以查看A提交的任务结果，并按需核对A的原始材料。</div>
       <button
         type="button"
@@ -236,6 +248,9 @@ export default function WorkspaceBPage() {
         查看A的任务结果
       </button>
     </div>
+  ) : !sharedReady ? (
+    <div className="p-5 text-sm">{loadingShared ? '正在加载A的任务结果…' :
+      <button type="button" onClick={() => void refreshDiligenceDraft()}>加载失败，点击重试</button>}</div>
   ) : (
     <div className="space-y-4 text-xs leading-6 text-[#4e5969]">
       <div className="rounded-lg border border-[#e5e6eb] bg-gray-50 p-3">
@@ -243,9 +258,8 @@ export default function WorkspaceBPage() {
       </div>
       <div className="rounded-lg border border-[#e5e6eb] bg-gray-50 p-3">
         <div className="mb-2 font-medium text-[#1d2129]">材料线索</div>
-        {highlightedClues.length > 0 ? (
           <div className="space-y-2">
-            {highlightedClues.map((row) => (
+            {diligenceDraft.materialClues.map((row) => (
               <div key={row.materialName} className="rounded-md bg-white px-3 py-2">
                 <div className="font-medium text-[#1d2129]">{row.materialName}</div>
                 <div>
@@ -254,7 +268,7 @@ export default function WorkspaceBPage() {
                     ? row.opportunityEvidence || '已标记但未填写证据'
                     : row.opportunityStatus === 'NONE'
                       ? '未发现'
-                      : '未作答'}
+                      : '未填写'}
                 </div>
                 <div>
                   风险：
@@ -262,14 +276,11 @@ export default function WorkspaceBPage() {
                     ? row.riskEvidence || '已标记但未填写证据'
                     : row.riskStatus === 'NONE'
                       ? '未发现'
-                      : '未作答'}
+                      : '未填写'}
                 </div>
               </div>
             ))}
           </div>
-        ) : (
-          <div>暂无已标记的机会或风险线索。</div>
-        )}
       </div>
       <div className="rounded-lg border border-[#e5e6eb] bg-gray-50 p-3">
         <div className="mb-2 font-medium text-[#1d2129]">交接备注</div>
@@ -330,7 +341,7 @@ export default function WorkspaceBPage() {
                   lockedMaterialMessage={
                     runtime.aInfoUnlocked
                       ? '点击查看后，本公司的全部 A 原始材料都会解锁。'
-                      : lockedResultMessage
+                  : 'A的材料尚未解锁，请稍后'
                   }
                   onUnlockMaterialGroup={runtime.aInfoUnlocked ? () => void openAMaterials() : undefined}
                   activeItemKey={activeSidebarKey}
@@ -355,7 +366,7 @@ export default function WorkspaceBPage() {
                           {runtime.aiUpgradeNotice.message}
                         </span>
                       ) : null}
-                      <span>{isPractice ? '测试轮到点自动提交' : runtime.aInfoUnlocked ? 'A 的任务结果已送达。' : bReviewGateMessage}</span>
+                      <span>{isPractice ? '测试轮到点自动提交' : bReviewGateMessage}</span>
                     </div>
                     {!isPractice ? <button
                       type="button"

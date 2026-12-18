@@ -125,7 +125,7 @@ function InfoPointSection({
       </div>
       <label className="flex items-center gap-2 text-[13px] text-[#1d2129]">
         <input type="checkbox" checked={checked} onChange={(event) => onToggle(event.target.checked)} disabled={disabled} />
-        <span>{checkedLabel}</span>
+        <strong className="font-bold">{checkedLabel}</strong>
       </label>
       <DocTable minWidth="min-w-[920px]">
         <tbody>

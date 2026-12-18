@@ -1,5 +1,6 @@
 import { AiLevel, ExperimentPhase, Prisma, QuestionnaireTemplate } from '@prisma/client';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { freezeSchedule } from '../experiment/side-schedule';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
@@ -304,7 +305,14 @@ export class AdminService {
     return Math.min(maximum, Math.max(minimum, numeric));
   }
 
-  async saveExperimentConfig(input: {
+  async saveExperimentConfig(input: Parameters<AdminService['writeExperimentConfig']>[0]) {
+    return this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('admin:experiment-config'))`;
+      return this.writeExperimentConfig(input, tx);
+    });
+  }
+
+  private async writeExperimentConfig(input: {
     activeExperimentMode?: string;
     experimentModeSettings?: unknown;
     instructionBlocks?: unknown;
@@ -331,8 +339,35 @@ export class AdminService {
       batchTriggerSec?: number;
       batchPauseSec?: number;
     };
-  }) {
-    const template = await this.prisma.questionnaireTemplate.upsert({
+  }, tx: Prisma.TransactionClient) {
+    const current = await tx.experimentConfig.findUnique({ where: { id: 'default' } });
+    const st = input.sideTask;
+    if (st !== undefined) {
+      if (!current || !st || Object.keys(input).length !== 1)
+        throw new BadRequestException('任务2调度必须独立保存');
+      const data = {
+        sideTaskContinuousIntervalSec: st.continuousIntervalSec,
+        sideTaskContinuousJitterSec: st.continuousJitterSec,
+        sideTaskScrollDurationSec: st.scrollDurationSec,
+        sideTaskHoldSec: st.holdSec,
+        sideTaskFadeSec: st.fadeSec,
+        sideTaskContinuousPauseSec: st.continuousPauseSec,
+        sideTaskBatchTriggerSec: st.batchTriggerSec,
+        sideTaskBatchPauseSec: st.batchPauseSec,
+        sideTaskBatchSizes: this.validateBatchSizes(st.batchSizes ?? current.sideTaskBatchSizes),
+      };
+      if (Object.keys(st).some(k => k.startsWith('sideTask')) ||
+          Object.entries(data).some(([key, v]) => key !== 'sideTaskBatchSizes' && !Number.isInteger(v)))
+        throw new BadRequestException('调度参数缺失或页面版本过旧，请刷新后重试');
+      freezeSchedule({ ...current, ...data });
+      await tx.experimentConfig.update({ where: { id: 'default' }, data });
+      return { ok: true };
+    }
+    if (!Array.isArray(input.practiceQuizItems) || !Array.isArray(input.segmentAiLevels)
+      || !Number.isInteger(input.workDurationMinutes) || !Number.isInteger(input.breakDurationMinutes))
+      throw new BadRequestException('实验配置不完整，请刷新后重试');
+    freezeSchedule({ ...current, workDurationMinutes: input.workDurationMinutes });
+    const template = await tx.questionnaireTemplate.upsert({
       where: { id: FORMAL_QUESTIONNAIRE_TEMPLATE_ID },
       update: {
         title: input.questionnaireTitle?.trim() || '实验后问卷',
@@ -360,7 +395,7 @@ export class AdminService {
       })
       .filter((item) => item.prompt && item.options.length >= 2 && item.correctOption);
 
-    const practiceTemplate = await this.prisma.questionnaireTemplate.upsert({
+    const practiceTemplate = await tx.questionnaireTemplate.upsert({
       where: { id: 'default-practice-quiz' },
       update: {
         title: input.practiceQuizTitle?.trim() || '\u6d4b\u8bd5\u8f6e\u5f00\u59cb\u524d\u6d4b\u8bd5\u9898',
@@ -381,22 +416,7 @@ export class AdminService {
     const experimentModeSettings = this.normalizeExperimentModeSettings(input.experimentModeSettings);
     const instructionBlocks = this.normalizeInstructionBlocks(input.instructionBlocks);
 
-    const st = input.sideTask;
-    const sideTaskData = st
-      ? {
-          sideTaskContinuousIntervalSec: Math.max(1, Number(st.continuousIntervalSec) || 45),
-          sideTaskContinuousJitterSec: Math.max(0, Number(st.continuousJitterSec) || 15),
-          sideTaskScrollDurationSec: Math.max(1, Number(st.scrollDurationSec) || 12),
-          sideTaskHoldSec: Math.max(0, Number(st.holdSec) || 5),
-          sideTaskFadeSec: Math.max(0, Number(st.fadeSec) || 2),
-          sideTaskContinuousPauseSec: Math.max(1, Number(st.continuousPauseSec) || 15),
-          sideTaskBatchSizes: this.validateBatchSizes(st.batchSizes ?? '10,15,15'),
-          sideTaskBatchTriggerSec: Math.max(1, Number(st.batchTriggerSec) || 180),
-          sideTaskBatchPauseSec: Math.max(1, Number(st.batchPauseSec) || 60),
-        }
-      : {};
-
-    const config = await this.prisma.experimentConfig.upsert({
+    const config = await tx.experimentConfig.upsert({
       where: { id: 'default' },
       update: {
         activeExperimentMode,
@@ -414,7 +434,6 @@ export class AdminService {
         practiceQuizTemplateId: practiceTemplate.id,
         practiceQuizPassCount: Math.max(0, Number(input.practiceQuizPassCount) || 0),
         feedbackNotificationDurationSec: Math.max(1, Number(input.feedbackNotificationDurationSec) || 10),
-        ...sideTaskData,
       },
       create: {
         id: 'default',
@@ -433,7 +452,6 @@ export class AdminService {
         practiceQuizTemplateId: practiceTemplate.id,
         practiceQuizPassCount: Math.max(0, Number(input.practiceQuizPassCount) || 0),
         feedbackNotificationDurationSec: Math.max(1, Number(input.feedbackNotificationDurationSec) || 10),
-        ...sideTaskData,
       },
       include: { activeQuestionnaireTemplate: true, practiceQuizTemplate: true },
     });
@@ -1222,6 +1240,10 @@ export class AdminService {
           include: { company: { select: { id: true, name: true } } },
         },
         sideTaskConfig: true,
+        questionnaireAnswers: { where: { phase: 'FORMAL' }, select: { participantId: true, segmentIndex: true } },
+        questionnaireDrafts: { where: { phase: 'FORMAL' }, select: { participantId: true, segmentIndex: true } },
+        experimentEvents: { where: { eventType: { in: ['survey_opened', 'survey_submit_attempt', 'survey_submit_failed'] } },
+          select: { participantId: true, segmentIndex: true } },
       },
     });
 
@@ -1256,7 +1278,18 @@ export class AdminService {
           .sort(([a], [b]) => a - b)
           .map(([segmentIndex, stats]) => ({ segmentIndex, ...stats }));
 
-        return { ...session, planStats };
+        const { questionnaireAnswers, questionnaireDrafts, experimentEvents, ...rest } = session;
+        const surveyOverview = session.pairings.flatMap(pair =>
+          [pair.participantAId, pair.participantBId].map((id, i) => ({
+            role: i ? 'B' : 'A',
+            states: [2, 4, 6, 99].map(index => {
+              const matches = (r: { participantId: string | null; segmentIndex: number | null }) =>
+                r.participantId === id && r.segmentIndex === index;
+              return questionnaireAnswers.some(matches) ? '已提交' : questionnaireDrafts.some(matches)
+                ? '仅草稿' : experimentEvents.some(matches) ? '有操作未提交' : '无记录';
+            }),
+          })));
+        return { ...rest, planStats, surveyOverview };
       }),
     );
 
@@ -1416,7 +1449,8 @@ export class AdminService {
         },
         include: { activeQuestionnaireTemplate: true, practiceQuizTemplate: true },
       });
-    } else if (config.activeQuestionnaireTemplateId !== FORMAL_QUESTIONNAIRE_TEMPLATE_ID) {
+    }
+    if (config.activeQuestionnaireTemplateId !== FORMAL_QUESTIONNAIRE_TEMPLATE_ID) {
       const template = await this.ensureDefaultTemplate();
       config = await this.prisma.experimentConfig.update({
         where: { id: config.id },

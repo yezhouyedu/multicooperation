@@ -221,8 +221,8 @@ model ExperimentConfig {
   activeQuestionnaireTemplateId    String?
   practiceQuizTemplateId           String?
   practiceQuizPassCount            Int                    @default(0)
-  sideTaskContinuousIntervalSec    Int                    @default(45)
-  sideTaskContinuousJitterSec      Int                    @default(15)
+  sideTaskContinuousIntervalSec    Int                    @default(30)
+  sideTaskContinuousJitterSec      Int                    @default(5)
   sideTaskScrollDurationSec        Int                    @default(12)
   sideTaskHoldSec                  Int                    @default(5)
   sideTaskFadeSec                  Int                    @default(2)

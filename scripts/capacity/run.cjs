@@ -193,8 +193,8 @@ async function act(actor) {
       const template = runtime.questionnaireTemplate;
       if (template && !runtime.questionnaireSubmitted && !actor.surveySent && Date.now() - actor.phaseAt > 15000) {
         const data = answers(template);
-        await request(prefix + '/questionnaire/draft', { participantId: actor.participantId, answers: data }, 'questionnaire:draft');
-        await request(prefix + '/questionnaire', { participantId: actor.participantId, answers: data }, 'questionnaire:submit'); stats.questionnaires++; actor.surveys++; actor.surveySent = true;
+        await request(prefix + '/questionnaire/draft', { participantId: actor.participantId, answers: data, segmentIndex: template.segmentIndex }, 'questionnaire:draft');
+        await request(prefix + '/questionnaire', { participantId: actor.participantId, answers: data, segmentIndex: template.segmentIndex }, 'questionnaire:submit'); stats.questionnaires++; actor.surveys++; actor.surveySent = true;
         await refresh(actor);
         // The final segment survey and post survey share phase=end; reset per actual template.
         if (actor.runtime.questionnaireTemplate?.kind !== template.kind) { actor.surveySent = false; actor.phaseAt = Date.now(); }

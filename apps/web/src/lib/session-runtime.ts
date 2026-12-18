@@ -537,7 +537,7 @@ export function useTaskDraft(
       const res = await fetch(url, { cache: 'no-store' });
       if (!res.ok) throw new Error('Failed to load task draft');
       const data = (await res.json()) as { ok: boolean; payload: unknown; revision?: number; shared?: boolean };
-      if (data.shared) { setDraft(data.payload); return; }
+      if (data.shared) { setDraft({ ...(data.payload as object), sharedTaskId: taskId }); return; }
       const local = await hydrateDraft({ sessionCode, taskId, role, section, payload: data.payload }, data.revision ?? 0);
       setDraft(local?.payload ?? data.payload ?? null);
     } catch {

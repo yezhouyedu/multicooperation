@@ -10,6 +10,7 @@ const times = {
   totalExcludedMs: '窗口内违规、断线、退出并集', validMainMs: '扣除异常后的任务1时间', validSideMs: '扣除异常后的任务2时间',
 };
 const company = {
+  observedUntil: '计算截止，未结束时取观察截止', rightCensored: '无实测结束，时长仅为截至观察结束的下界',
   ...person, ...task, workSegment: '本角色实际首次开始段，未知留空', enteredAt: '本角色开始', exitedAt: '本角色提交或冻结',
   submittedAt: '本角色实际提交，空为未提交', wallMs: '自然经过', workMs: '工作段内经过', nonWorkMs: '自然减工作',
   validTotalMs: '工作减异常并集', ...times, switchVisitCount: '关联任务2访问次数', aiWaitCount: '关联AI请求窗口数',
@@ -25,11 +26,15 @@ const gate = {
   bEffectiveMsAtMaterials: '看材料时累计工作', bEffectiveMsAtSubmit: '提交时累计工作',
 };
 const assignment = {
+  handoffRenderedAt: '首次收到B交接展示事件，非阅读证明', handoffRenderedVersion: '实际展示版本',
+  handoffRowCount: '展示材料行数', handoffMissingCount: '未填写的机会或风险格数（共12格）',
   aSubmittedAt: 'A实际提交', bAssignedAt: 'B接手，持久化或分配日志', bViewedAInfoAt: 'B首次看线索',
   bViewedAMaterialsAt: 'B首次看A材料', bCompletedAt: 'B实际提交', bCanSubmitAt: '数据库原始门槛',
   bAOriginalMaterialsVisibleMs: 'A原材料可见时长，不等于阅读', bAOriginalMaterialsVisibleQualityFlags: '可见时长质量标记 JSON',
 };
 const treatment = {
+  surveyRecordingVersion: '问卷采集版本；旧局无事件覆盖承诺',
+  sideSchedule: '配对冻结的任务2正式排程及提醒配置 JSON；旧局留空', handoffVersion: '配对时交接版本，非实际展示证据',
   experimentMode: '运行模式', experimentRunId: '随机化批次 ID', aiEnabled: 'AI条件开关', aiCondition: '分配的AI条件',
   aiConfigVersion: '冻结AI配置版本', sideDispatchMode: '任务2派发模式', narrativeGroup: '叙事组',
   themeOrder: '主题顺序 JSON', upgradeCohort: '升级组', instructionVersion: '指导语版本', taskFormVersion: '答卷版本',
@@ -37,6 +42,9 @@ const treatment = {
 };
 const participantKey = ['sessionCode', 'participantId'];
 const sideEvidence = {
+  sharedReleaseCount: '有共享释放证据题数', detailViewedCount: '有逐题首次展示证据题数，旧版不推算',
+  coopExposure: '合作题 JSON：planned计划/shared共享/personal个人/detail逐题展示/answered作答',
+  neutralExposure: '中性题 JSON：同 coopExposure，题池按关联题库',
   personalReleaseCount: '有个人到达事件的题数', sharedOnlyCount: '仅有共享释放而无个人到达事件的题数',
   gradableCount: '已答且可判正误题数', ungradableCount: '已答但无法判正误题数', accuracyGradable: '正确/可判已答，无分母为空',
 };
@@ -70,6 +78,8 @@ export const schema = {
     paymentPhoneConfirmed: '是否确认手机号', qualityFlags: '个人质量标记 JSON',
   }),
   segments: table('03_工作段表现', [...participantKey, 'workSegment'], {
+    scheduleVersion: '正式排程版本', intervalSec: '基准间隔秒', jitterSec: '中间题最大偏移秒', batchTriggerSec: '集中提醒秒',
+    scheduledInWindow: '计划时间位于段开始（含）和计划结束（不含）之间的题数，不等于实际释放',
     ...person, ...segment, aiLevel: '段AI水平', themeLabel: '段主题', instructionTextId: '指导语代码',
     openedAt: '指导页打开', completedAt: '继续点击', viewDurationSeconds: '指导页停留秒',
     startedAt: '工作开始', plannedEndsAt: '计划结束', actualCompletedAt: '实际完成记录', endedAt: '计算截止',
@@ -127,6 +137,7 @@ export const schema = {
     userCount: '用户消息条数', assistantCount: '回复条数', question: '首条用户正文', response: '首条回复正文',
   }),
   switches: table('09_任务切换', [...participantKey, 'switchId'], {
+    lateCloseMs: '段末页面卸载事件迟到毫秒，不计入访问', censoredTaskIds: '访问关联的右删失公司任务ID数组',
     ...person, ...segment, switchId: '进入事件 ID', taskAssignmentId: '关联公司任务', sideTaskPlanId: '关联计划',
     enteredAt: '进入任务2', returnedAt: '返回主线', closedBy: '闭合依据', durationMs: '工作段内访问',
     visitId: '浏览器访问ID，历史可空', closeEventId: '闭合事件ID，截断为空', intervalEndAt: '计算截止时间',
@@ -135,7 +146,9 @@ export const schema = {
   }),
   surveys: table('10_问卷回答', [...participantKey, 'segmentIndex', 'attemptNo', 'itemCode'], {
     ...person, segmentIndex: '0测试/2、4、6段后/99末问卷', attemptNo: '本阶段提交序号，未交为0',
-    responseState: 'submitted/draft_only/never_started', templateId: '模板 ID', templateVersion: '提交时版本',
+    responseState: 'submitted正式/draft_only仅草稿/activity_only仅操作/no_record无答卷或操作证据', templateId: '模板 ID', templateVersion: '提交时版本',
+    surveyOpenedAt: '首次收到表单挂载事件', submitAttemptCount: '收到提交尝试事件数', submitFailureCount: '客户端未确认次数（可含断网）',
+    lastSubmitFailure: '末次失败类别，非最终状态', deadlineUnsubmittedAt: '休息结束未提交检查时刻；仅2、4，空不代表已提交',
     templateItemsSource: '题面依据', itemCode: '题号，无内容阶段以空题号占位', displayed: '提交时列为展示题；未知为空',
     prompt: '冻结题面', answer: '提交值，复合值为JSON', draftAnswer: '仅草稿值', submittedAt: '提交时间',
     correctCount: '本次测试正确数', passCount: '当次通过线', passed: '当次是否通过',
@@ -174,7 +187,7 @@ export class ResearchTables {
     const dir = join(root, 'analysis');
     await mkdir(dir, { recursive: true });
     const counts: Record<string, number> = {};
-    const dictionary = ['# 科研分析表 v4', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
+    const dictionary = ['# 科研分析表 v5', '', '先查 11 的复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除 08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
     for (const [id, { name, fields, key }] of Object.entries(schema)) {
       const lines = this.data.get(id as keyof typeof schema)?.lines ?? [];
       counts[name] = lines.length;

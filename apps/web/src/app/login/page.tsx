@@ -89,7 +89,7 @@ export default function LoginPage() {
         >
           <div className="mb-8 text-center">
             <div className="mb-2 text-[15px] font-semibold tracking-wide text-[#1e80ff]">实验任务平台</div>
-            <div className="text-sm text-[#86909c]">请使用实验账号登录</div>
+            <div className="text-sm text-[#86909c]">请使用实验账号登录<br />实验开始5分钟后不再接受登录</div>
           </div>
 
           <div className="space-y-4">

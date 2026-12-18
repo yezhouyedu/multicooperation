@@ -83,6 +83,7 @@ async function main() {
   page.setDefaultTimeout(8000);
   page.on('pageerror', err => console.error('page error', err.message.slice(0, 100)));
   await page.goto(web + '/login');
+  await page.getByText('实验开始5分钟后不再接受登录',{exact:false}).waitFor();
   await page.locator('input').fill(phones[0]);
   await page.getByRole('button', { name: '进入实验' }).click();
   await page.getByText('身份信息补全').waitFor();
@@ -124,6 +125,15 @@ async function main() {
   console.log('Identity abandonment, ticket binding, replay, config snapshot, masked list and protected export passed');
   await page.evaluate(token => sessionStorage.setItem('admin_auth_token',token), auth.Authorization.slice(7));
   await page.goto(web + '/admin');
+  await page.getByRole('button',{name:'任务2调度',exact:true}).click();
+  await page.getByText(/末题 19:30/).waitFor();
+  const interval = page.getByRole('spinbutton',{name:/题目到达间隔/});
+  assert.equal(await interval.inputValue(),'30');
+  await interval.fill('45');
+  assert(await page.getByRole('button',{name:'保存配置',exact:true}).isDisabled());
+  await interval.fill('30');
+  await page.getByRole('button',{name:'保存配置',exact:true}).click();
+  await page.getByText('已保存并核对，新配对生效').waitFor();
   await page.getByRole('button',{name:'AI 参数',exact:true}).click();
   const promptBox=page.getByLabel('任务 1 完整系统提示词');
   await promptBox.waitFor();
@@ -162,7 +172,7 @@ async function main() {
   await db.session.update({where:{id:session.id},data:{ status:'IN_PROGRESS',runtimePhase:'FORMAL_WORK',currentPhase:'FORMAL',
     currentSegmentType:'WORK',currentSegmentIndex:3,currentSegmentStarts:at(-100000),currentSegmentEnds:at(1100000) }});
   await db.taskAssignment.update({where:{id:t.id},data:{bAssignedAt:at(-320000),bSequenceIndex:1,aSubmittedAt:at(-335000),aUnlockedForBAt:at(-335000),
-    aDraft:{metrics:{content:'HIDDEN-METRIC'},materialClues:[],handoffMemo:'memo'}, bDraft:{overallAssessment:'BEFORE'}}});
+    aDraft:{metrics:{content:'HIDDEN-METRIC'},materialClues:[{materialName:'1',riskStatus:'NONE',opportunityStatus:'HAS',opportunityEvidence:'样例线索'}],handoffMemo:'memo'}, bDraft:{overallAssessment:'BEFORE'}}});
   const taskUrl = `${prefix}/tasks/${t.id}`;
   const post = (op,status) => api(`${taskUrl}/${op}`,{},status,{'X-Participant-Id':b});
   const runtime = () => api(`${prefix}/runtime?participantId=${b}`);
@@ -183,8 +193,11 @@ async function main() {
   await db.sideTaskPlan.updateMany({where:scope,data:{scheduledAt:at(500000)}});
   await db.sideTaskPlan.updateMany({where:{id:{in:plans.slice(0,2).map(p=>p.id)}},data:{scheduledAt:at(-1000)}});
   await page.goto(web+'/workspace/b');
-  await page.getByText(/后可查看 A 的任务结果并提交/).first().waitFor();
+  await page.getByText(/后可提交/).first().waitFor();
   await page.getByText('测试材料正文-B').first().waitFor();
+  await page.getByText('A的任务结果',{exact:true}).first().click();
+  await page.getByText('A的任务结果尚未同步，请稍后').waitFor();
+  assert.equal(await page.locator('strong').filter({hasText:'否则请至少填写一条'}).count(),2);
   await page.screenshot({path:path.join(root,'before.png')});
   if(process.env.AUDIT_TIMING==='1'){
     const toggle=page.locator('[data-tutorial-anchor=sidetask-toggle]');
@@ -278,9 +291,20 @@ async function main() {
   assert.equal(snapshots[0].payload.bDraft.overallAssessment,'BEFORE');
   assert.equal(snapshots[0].payload.targetAt,at(-500).toISOString());
   assert((await runtime()).bCanSubmit);
+  await page.goto(web+'/workspace/b');
+  await page.getByText('可提交',{exact:true}).first().waitFor();
+  await page.getByText('A的任务结果',{exact:true}).first().click();
+  await page.getByText('A的任务结果已同步').waitFor();
+  await page.getByRole('button',{name:'查看A的任务结果'}).click();
+  await page.getByText('机会：样例线索').waitFor();
+  assert.equal(await page.getByText('风险：未发现',{exact:true}).count(),1);
+  assert.equal(await page.getByText('风险：未填写',{exact:true}).count(),5);
+  await page.goto('about:blank');
   await api(`${taskUrl}/view-a-info`,{},400,{'X-Participant-Id':a});
   await Promise.all([post('view-a-info'),post('view-a-info'),post('view-a-materials')]);
   assert.equal(await db.experimentEvent.count({where:{sessionId:session.id,eventType:'b_viewed_a_info'}}),1);
+  const handoff=await db.experimentEvent.findFirstOrThrow({where:{sessionId:session.id,eventType:'b_handoff_rendered'}});
+  assert.deepEqual([handoff.payload.rowCount,handoff.payload.missingCount],[6,10]);
   assert.equal(await (await fetch(base+(await runtime()).currentTask.company.materials.find(m=>m.id==='A').url)).text(),'测试材料正文-A');
   const shared = await api(`${taskUrl}/draft?role=A&participantId=${b}`);
   assert(shared.shared && !JSON.stringify(shared).includes('HIDDEN-METRIC'));
@@ -328,6 +352,21 @@ async function main() {
   }
   assert(verified);
   assert.equal(timed,3);
+  await db.session.update({where:{id:session.id},data:{runtimePhase:'FORMAL_BREAK',currentSegmentIndex:4,currentSegmentEnds:new Date(Date.now()+60000)}});
+  const survey = {participantId:b,segmentIndex:4,answers:{'SEG-FATIGUE':4}};
+  await api(prefix+'/questionnaire/draft',{...survey,segmentIndex:2},400);
+  await api(prefix+'/questionnaire',{...survey,segmentIndex:2},400);
+  await api(prefix+'/questionnaire/draft',survey);
+  await Promise.all([api(prefix+'/questionnaire',survey),api(prefix+'/questionnaire',survey)]);
+  await api(prefix+'/questionnaire/draft',survey);
+  const where = {sessionId:session.id,segmentIndex:4,participantId:b};
+  assert.equal(await db.questionnaireResponse.count({where}),1);
+  assert.equal((await db.questionnaireDraft.findFirstOrThrow({where})).status,'SUBMITTED');
+  await db.session.update({where:{id:session.id},data:{currentSegmentEnds:new Date(Date.now()-1000)}});
+  await runtime();
+  const deadlines = await db.experimentEvent.findMany({where:{sessionId:session.id,eventType:'survey_deadline_unsubmitted'}});
+  assert.deepEqual(deadlines.map(e=>e.participantId),[a]);
+  console.log('Survey stage guard, duplicate submission, late draft and deadline passed');
   console.log('Side timing: revisit, live arrival, auto-advance, dropped opening, 3 answers and JSONL/CSV passed');
   await finance('records',{action:'delete',ids,password},400);
   await finance('records',{action:'delete',ids:[ids[0]],password,confirm:'确认删除'});

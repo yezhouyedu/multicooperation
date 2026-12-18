@@ -48,12 +48,12 @@ export default function ExperimentEndPage() {
     try {
       const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/questionnaire`, {
         method: 'POST',
-        headers: idempotencyHeaders(`questionnaire:${bootstrap.sessionCode}:${bootstrap.participantId}:post`, {
+        headers: idempotencyHeaders(`questionnaire:${bootstrap.sessionCode}:${bootstrap.participantId}:${questionnaire?.segmentIndex}`, {
           'Content-Type': 'application/json',
         }),
-        body: JSON.stringify({ participantId: bootstrap.participantId, answers }),
+        body: JSON.stringify({ participantId: bootstrap.participantId, answers, segmentIndex: questionnaire?.segmentIndex }),
       });
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       await refresh();
     } finally {
       setSubmitting(false);
@@ -105,6 +105,7 @@ export default function ExperimentEndPage() {
               {safeQuestionnaireTitle(questionnaire.title, '实验后问卷')}
             </div>
             <QuestionnaireForm
+              key={questionnaire.segmentIndex}
               questionnaire={questionnaire}
               sessionCode={bootstrap.sessionCode}
               participantId={bootstrap.participantId}

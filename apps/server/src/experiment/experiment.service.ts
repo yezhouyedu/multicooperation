@@ -32,6 +32,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { buildMaterialPublicUrl, normalizeMaterials } from '../admin/materials';
 import { ExperimentAuditService } from '../recording/experiment-audit.service';
 import { validateNumericAnswers } from '../questionnaire/validate-answers';
+import { arrivalSeconds, scheduleSnapshot } from './side-schedule';
 import {
   FORMAL_QUESTIONNAIRE_TEMPLATE_ID,
   formalQuestionnaireTemplateJson,
@@ -169,6 +170,10 @@ const TIMESTAMP_EVENT_TYPES = new Set([
   'ai_wait_ended',
   'b_a_original_material_view_started',
   'b_a_original_material_view_ended',
+  'b_handoff_rendered',
+  'survey_opened',
+  'survey_submit_attempt',
+  'survey_submit_failed',
 ]);
 
 @Injectable()
@@ -1185,6 +1190,11 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       ? session.tasks.find((item) => item.id === input.taskAssignmentId)
       : null;
     if (input.taskAssignmentId && !task) throw new BadRequestException('Task assignment does not belong to this session');
+    if (input.eventType === 'b_handoff_rendered' && (!task || task.phase !== 'FORMAL'
+      || session.pairings[0]?.participantBId !== input.participantId || input.role !== 'B'))
+      throw new BadRequestException('交接展示事件必须来自本局的B');
+    if (input.eventType.startsWith('survey_') && ![2, 4, 6, 99].includes(input.segmentIndex ?? -1))
+      throw new BadRequestException('无效问卷阶段');
     const isAMaterialExposureEvent =
       input.eventType === 'b_a_original_material_view_started' ||
       input.eventType === 'b_a_original_material_view_ended';
@@ -1575,56 +1585,75 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async saveQuestionnaireDraft(sessionCode: string, participantId: string, answers: Prisma.InputJsonValue) {
+  private async lockSurvey(tx: Prisma.TransactionClient, sessionCode: string, participantId: string, index: number) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
+    const current = await tx.session.findUniqueOrThrow({
+      where: { code: sessionCode }, select: { runtimePhase: true, currentSegmentIndex: true, currentSegmentEnds: true,
+        pairings: { select: { participantAId: true, participantBId: true } } },
+    });
+    if (!participantId || !current.pairings.some(p => p.participantAId === participantId || p.participantBId === participantId))
+      throw new BadRequestException('参与者不属于当前场次');
+    const valid = [2, 4].includes(index)
+      ? current.runtimePhase === RuntimePhase.FORMAL_BREAK && current.currentSegmentIndex === index
+        && current.currentSegmentEnds && +current.currentSegmentEnds > Date.now()
+      : [6, 99].includes(index) && current.runtimePhase === RuntimePhase.END;
+    if (!valid) throw new BadRequestException('问卷阶段已结束，请刷新');
+  }
+
+  async saveQuestionnaireDraft(sessionCode: string, participantId: string, answers: Prisma.InputJsonValue, segmentIndex: number) {
     const synced = await this.syncRuntime(sessionCode);
     const pairing = synced.session.pairings[0];
     const assignedRole = this.resolveParticipantRole(pairing, participantId);
     await this.assertRoleCanContinue(synced.session.id, assignedRole);
     const active = this.buildActiveQuestionnaire(synced.session, synced.config, assignedRole, participantId);
     if (!active) throw new BadRequestException('No active questionnaire for current phase');
-    const existingSubmission = await this.prisma.questionnaireResponse.findFirst({
-      where: {
-        sessionId: synced.session.id,
-        participantId,
-        phase: ExperimentPhase.FORMAL,
-        segmentIndex: active.segmentIndex,
-      },
-      select: { id: true },
-    });
-    if (existingSubmission) return { ok: true, ignored: true, reason: 'already_submitted' };
-    const safeAnswers = answers && typeof answers === 'object' && !Array.isArray(answers)
-      ? answers
-      : {};
-    const draft = await this.prisma.questionnaireDraft.upsert({
-      where: {
-        sessionId_participantId_phase_segmentIndex: {
+    if (segmentIndex !== active.segmentIndex) throw new BadRequestException('问卷阶段不匹配，请刷新');
+    return this.prisma.$transaction(async tx => {
+      await this.lockSurvey(tx, sessionCode, participantId, segmentIndex);
+      const existingSubmission = await tx.questionnaireResponse.findFirst({
+        where: {
           sessionId: synced.session.id,
           participantId,
           phase: ExperimentPhase.FORMAL,
           segmentIndex: active.segmentIndex,
         },
-      },
-      update: {
-        questionnaireKind: active.kind,
-        templateId: synced.config.activeQuestionnaireTemplate?.id,
-        answers: safeAnswers,
-        status: 'DRAFT',
-        submittedAt: null,
-      },
-      create: {
-        sessionId: synced.session.id,
-        participantId,
-        phase: ExperimentPhase.FORMAL,
-        segmentIndex: active.segmentIndex,
-        questionnaireKind: active.kind,
-        templateId: synced.config.activeQuestionnaireTemplate?.id,
-        answers: safeAnswers,
-      },
+        select: { id: true },
+      });
+      if (existingSubmission) return { ok: true, ignored: true, reason: 'already_submitted' };
+      const safeAnswers = answers && typeof answers === 'object' && !Array.isArray(answers)
+        ? answers
+        : {};
+      const draft = await tx.questionnaireDraft.upsert({
+        where: {
+          sessionId_participantId_phase_segmentIndex: {
+            sessionId: synced.session.id,
+            participantId,
+            phase: ExperimentPhase.FORMAL,
+            segmentIndex: active.segmentIndex,
+          },
+        },
+        update: {
+          questionnaireKind: active.kind,
+          templateId: synced.config.activeQuestionnaireTemplate?.id,
+          answers: safeAnswers,
+          status: 'DRAFT',
+          submittedAt: null,
+        },
+        create: {
+          sessionId: synced.session.id,
+          participantId,
+          phase: ExperimentPhase.FORMAL,
+          segmentIndex: active.segmentIndex,
+          questionnaireKind: active.kind,
+          templateId: synced.config.activeQuestionnaireTemplate?.id,
+          answers: safeAnswers,
+        },
+      });
+      return { ok: true, status: draft.status, lastSavedAt: draft.lastSavedAt };
     });
-    return { ok: true, status: draft.status, lastSavedAt: draft.lastSavedAt };
   }
 
-  async submitQuestionnaire(sessionCode: string, participantId: string, answers: Prisma.InputJsonValue) {
+  async submitQuestionnaire(sessionCode: string, participantId: string, answers: Prisma.InputJsonValue, segmentIndex: number) {
     const synced = await this.syncRuntime(sessionCode);
     const participant = await this.prisma.participant.findUnique({ where: { id: participantId } });
     if (!participant) throw new NotFoundException('Participant not found');
@@ -1633,16 +1662,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     await this.assertRoleCanContinue(synced.session.id, assignedRole);
     const active = this.buildActiveQuestionnaire(synced.session, synced.config, assignedRole, participantId);
     if (!active) throw new BadRequestException('No active questionnaire for current phase');
-    const existing = await this.prisma.questionnaireResponse.findFirst({
-      where: {
-        sessionId: synced.session.id,
-        participantId,
-        phase: ExperimentPhase.FORMAL,
-        segmentIndex: active.segmentIndex,
-      },
-      orderBy: { submittedAt: 'desc' },
-    });
-    if (existing) return { ok: true, duplicate: true };
+    if (segmentIndex !== active.segmentIndex) throw new BadRequestException('问卷阶段不匹配，请刷新');
 
     const answerObject = answers && typeof answers === 'object' && !Array.isArray(answers)
       ? answers as Record<string, unknown>
@@ -1673,71 +1693,76 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       answers: submittedAnswers,
     };
 
-    await this.prisma.questionnaireResponse.create({
-      data: {
-        sessionId: synced.session.id,
-        participantId,
-        templateId: synced.config.activeQuestionnaireTemplate?.id,
-        phase: ExperimentPhase.FORMAL,
-        segmentIndex: active.segmentIndex,
-        answers: payload as Prisma.InputJsonValue,
-      },
-    });
-    await this.prisma.questionnaireDraft.upsert({
-      where: {
-        sessionId_participantId_phase_segmentIndex: {
+    const saved = await this.prisma.$transaction(async tx => {
+      await this.lockSurvey(tx, sessionCode, participantId, segmentIndex);
+      const existing = await tx.questionnaireResponse.findFirst({
+        where: { sessionId: synced.session.id, participantId, phase: ExperimentPhase.FORMAL, segmentIndex },
+      });
+      if (existing) return false;
+      await tx.questionnaireResponse.create({
+        data: {
+          sessionId: synced.session.id,
+          participantId,
+          templateId: synced.config.activeQuestionnaireTemplate?.id,
+          phase: ExperimentPhase.FORMAL,
+          segmentIndex: active.segmentIndex,
+          answers: payload as Prisma.InputJsonValue,
+        },
+      });
+      await tx.questionnaireDraft.upsert({
+        where: {
+          sessionId_participantId_phase_segmentIndex: {
+            sessionId: synced.session.id,
+            participantId,
+            phase: ExperimentPhase.FORMAL,
+            segmentIndex: active.segmentIndex,
+          },
+        },
+        update: {
+          questionnaireKind: active.kind,
+          templateId: synced.config.activeQuestionnaireTemplate?.id,
+          answers: submittedAnswers as Prisma.InputJsonValue,
+          status: 'SUBMITTED',
+          submittedAt: new Date(),
+        },
+        create: {
           sessionId: synced.session.id,
           participantId,
           phase: ExperimentPhase.FORMAL,
           segmentIndex: active.segmentIndex,
+          questionnaireKind: active.kind,
+          templateId: synced.config.activeQuestionnaireTemplate?.id,
+          answers: submittedAnswers as Prisma.InputJsonValue,
+          status: 'SUBMITTED',
+          submittedAt: new Date(),
         },
-      },
-      update: {
-        questionnaireKind: active.kind,
-        templateId: synced.config.activeQuestionnaireTemplate?.id,
-        answers: submittedAnswers as Prisma.InputJsonValue,
-        status: 'SUBMITTED',
-        submittedAt: new Date(),
-      },
-      create: {
-        sessionId: synced.session.id,
-        participantId,
-        phase: ExperimentPhase.FORMAL,
-        segmentIndex: active.segmentIndex,
-        questionnaireKind: active.kind,
-        templateId: synced.config.activeQuestionnaireTemplate?.id,
-        answers: submittedAnswers as Prisma.InputJsonValue,
-        status: 'SUBMITTED',
-        submittedAt: new Date(),
-      },
-    });
-    if (active.kind === 'post_survey') {
-      const selfReport = Object.fromEntries(
-        Object.entries(submittedAnswers).filter(([key]) => key.startsWith('POST-INT-') || key.startsWith('POST-ONLINE-')),
-      );
-      await this.prisma.participantIntegrityState.updateMany({
-        where: { sessionId: synced.session.id, participantId },
-        data: { finalSelfReport: selfReport as Prisma.InputJsonValue },
       });
-    }
+      if (active.kind === 'post_survey') {
+        const selfReport = Object.fromEntries(
+          Object.entries(submittedAnswers).filter(([key]) => key.startsWith('POST-INT-') || key.startsWith('POST-ONLINE-')),
+        );
+        await tx.participantIntegrityState.updateMany({
+          where: { sessionId: synced.session.id, participantId },
+          data: { finalSelfReport: selfReport as Prisma.InputJsonValue },
+        });
+      }
 
-    await this.prisma.taskProgress.create({
-      data: {
-        sessionId: synced.session.id,
-        participantId,
-        stage: `${active.kind}_submitted`,
-        payload: payload as Prisma.InputJsonValue,
-      },
+      await tx.taskProgress.create({
+        data: {
+          sessionId: synced.session.id,
+          participantId,
+          stage: `${active.kind}_submitted`,
+          payload: payload as Prisma.InputJsonValue,
+        },
+      });
+      await tx.experimentEvent.create({ data: {
+        sessionId: synced.session.id, participantId, role: assignedRole,
+        eventType: `${active.kind}_submitted`, phase: ExperimentPhase.FORMAL,
+        segmentIndex, payload: payload as Prisma.InputJsonValue,
+      } });
+      return true;
     });
-    await this.audit.record({
-      sessionId: synced.session.id,
-      participantId,
-      role: participant.role,
-      eventType: `${active.kind}_submitted`,
-      phase: ExperimentPhase.FORMAL,
-      segmentIndex: active.segmentIndex,
-      payload: payload as Prisma.InputJsonValue,
-    });
+    if (!saved) return { ok: true, duplicate: true };
 
     this.emitSessionEvent(sessionCode, {
       type: `${active.kind}_submitted`,
@@ -2712,6 +2737,18 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     config: ExperimentConfig,
     now: Date,
   ) {
+    const pair = session.pairings[0];
+    if (pair && [2, 4].includes(session.currentSegmentIndex)) {
+      for (const id of [pair.participantAId, pair.participantBId]) {
+        if (!id || this.hasSubmittedQuestionnaire(session, id, session.currentSegmentIndex)) continue;
+        await tx.experimentEvent.create({ data: {
+          sessionId: session.id, participantId: id, role: this.resolveParticipantRole(pair, id),
+          eventType: 'survey_deadline_unsubmitted', phase: ExperimentPhase.FORMAL,
+          segmentIndex: session.currentSegmentIndex, serverTime: now,
+          payload: { deadline: session.currentSegmentEnds?.toISOString() ?? null },
+        } });
+      }
+    }
     await tx.sessionSegmentState.updateMany({
       where: { sessionId: session.id, segmentIndex: session.currentSegmentIndex },
       data: { completedAt: now },
@@ -3134,11 +3171,13 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     now: Date,
     completePractice = true,
   ) {
-    const workEnds = new Date(now.getTime() + config.workDurationMinutes * 60 * 1000);
     const sessionBeforeStart = await tx.session.findUniqueOrThrow({
       where: { id: sessionId },
       select: { id: true, experimentSnapshot: true },
     });
+    const schedule = scheduleSnapshot(sessionBeforeStart.experimentSnapshot);
+    if (schedule) config = { ...config, ...schedule };
+    const workEnds = new Date(now.getTime() + config.workDurationMinutes * 60 * 1000);
     await this.closeSessionIntegrityIntervals(tx, sessionBeforeStart, now, 'formal_segment_transition');
     await tx.participantIntegrityState.updateMany({
       where: { sessionId, hasFormalDropout: false },
@@ -3251,17 +3290,16 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
 
     // Variable A now manipulates reminder frequency only.
     // Actual item arrival stays continuous in both modes.
-    let offset = 0;
     for (const plan of plans) {
-      const jitterOffset = jitter > 0
-        ? Math.floor(this.seededRandom(`${sessionId}:${plan.id}:jitter`) * (jitter * 2 + 1)) - jitter
-        : 0;
-      const scheduledAt = new Date(now.getTime() + (offset + jitterOffset) * 1000);
+      const random = this.seededRandom(`${sessionId}:${plan.id}:jitter`);
+      const offset = segmentIndex === 0
+        ? (plan.queueOrder - 1) * interval + Math.floor(random * (2 * jitter + 1)) - jitter
+        : arrivalSeconds(plan.queueOrder, interval, jitter, random);
+      const scheduledAt = new Date(now.getTime() + offset * 1000);
       await sidetaskTx.sideTaskPlan.update({
         where: { id: plan.id },
         data: { scheduledAt },
       });
-      offset += interval;
     }
 
     if (dispatchMode === 'batch') {
@@ -3386,6 +3424,8 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
   ) {
     const sessionId = session.id;
     const currentSegmentIndex = session.currentSegmentIndex;
+    const schedule = scheduleSnapshot(session.experimentSnapshot);
+    if (schedule && currentSegmentIndex !== 0) config = { ...config, ...schedule };
     const sessionConfig = await this.prisma.sideTaskSessionConfig.findUnique({
       where: { sessionId },
     });
@@ -3573,7 +3613,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     }
 
     const segmentStarts = input.segmentStarts ?? input.now;
-    const triggerSec = Math.max(1, input.batchTriggerSec || 300);
+    const triggerSec = Math.max(1, input.batchTriggerSec || 180);
     const elapsedSec = Math.floor((input.now.getTime() - segmentStarts.getTime()) / 1000);
     const currentWindow = Math.floor(elapsedSec / triggerSec);
     if (currentWindow <= 0) return null;

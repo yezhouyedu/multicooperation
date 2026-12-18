@@ -1,6 +1,7 @@
 'use client';
 
 import type { QuestionnaireItem, QuestionnaireTemplate } from '@/lib/session-runtime';
+import { recordTimestampEvent } from '@/lib/timestamp-events';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 type AnswerValue = string | number | string[];
@@ -66,6 +67,11 @@ export function QuestionnaireForm({ questionnaire, submitting = false, submitLab
   const [followups, setFollowups] = useState<Record<string, string>>(initialFollowups);
   const [draftState, setDraftState] = useState<'idle' | 'saving' | 'saved' | 'error'>(initialDraft ? 'saved' : 'idle');
   const dirtyRef = useRef(false);
+  const [submitFailed, setSubmitFailed] = useState(false);
+  const segmentIndex = questionnaire.segmentIndex;
+  useEffect(() => {
+    void recordTimestampEvent({ sessionCode, participantId, segmentIndex, phase: 'formal', eventType: 'survey_opened' });
+  }, [sessionCode, participantId, segmentIndex]);
 
   useEffect(() => {
     if (dirtyRef.current) return;
@@ -109,7 +115,16 @@ export function QuestionnaireForm({ questionnaire, submitting = false, submitLab
     for (const [code, value] of Object.entries(followups)) {
       if (visibleCodes.has(code) && value.trim()) payload[`${code}__followup`] = value.trim();
     }
-    await onSubmit(payload);
+    setSubmitFailed(false);
+    const event = { sessionCode, participantId, segmentIndex, phase: 'formal' as const };
+    void recordTimestampEvent({ ...event, eventType: 'survey_submit_attempt' });
+    try {
+      await onSubmit(payload);
+    } catch (error) {
+      setSubmitFailed(true);
+      const reason = error instanceof Error && /^HTTP \d{3}$/.test(error.message) ? error.message : 'network_or_refresh';
+      void recordTimestampEvent({ ...event, eventType: 'survey_submit_failed', payload: { reason } });
+    }
   }
 
   useEffect(() => {
@@ -124,7 +139,7 @@ export function QuestionnaireForm({ questionnaire, submitting = false, submitLab
         const response = await fetch(`${process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001'}/experiment/session/${sessionCode}/questionnaire/draft`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ participantId, answers: draftPayload }),
+          body: JSON.stringify({ participantId, answers: draftPayload, segmentIndex }),
         });
         if (!response.ok) throw new Error('draft save failed');
         setDraftState('saved');
@@ -133,7 +148,7 @@ export function QuestionnaireForm({ questionnaire, submitting = false, submitLab
       }
     }, 700);
     return () => window.clearTimeout(timer);
-  }, [answers, followups, participantId, sessionCode, submitting]);
+  }, [answers, followups, participantId, sessionCode, submitting, segmentIndex]);
 
   return (
     <div className="space-y-6">
@@ -340,6 +355,7 @@ export function QuestionnaireForm({ questionnaire, submitting = false, submitLab
       ))}
 
       {/* 提交按钮 */}
+      {submitFailed && <div role="alert" className="text-sm font-semibold text-red-700">提交尚未确认，请检查网络后重试。重复提交不会重复计入。</div>}
       <div className="flex items-center justify-between rounded-xl border border-[#eaecf0] bg-white px-5 py-4">
         <div>
           <div className="text-sm text-[#86909c]">{canSubmit ? '所有必填项已完成' : `还有 ${allItems.length - answeredCount} 项必填`}</div>
@@ -362,7 +378,7 @@ export function QuestionnaireForm({ questionnaire, submitting = false, submitLab
               提交中...
             </span>
           ) : (
-            submitLabel
+            submitFailed ? '重试提交' : submitLabel
           )}
         </button>
       </div>

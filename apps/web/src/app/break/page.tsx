@@ -58,9 +58,9 @@ export default function BreakPage() {
           `questionnaire:${bootstrap.sessionCode}:${bootstrap.participantId}:${runtime?.questionnaireTemplate?.segmentIndex ?? 'break'}`,
           { 'Content-Type': 'application/json' },
         ),
-        body: JSON.stringify({ participantId: bootstrap.participantId, answers }),
+        body: JSON.stringify({ participantId: bootstrap.participantId, answers, segmentIndex: runtime?.questionnaireTemplate?.segmentIndex }),
       });
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
       setSubmitted(true);
       await refresh();
     } finally {
@@ -87,6 +87,9 @@ export default function BreakPage() {
         pendingDraftCount={pendingDraftCount}
       />
 
+      {!submitted && questionnaire && /^00:(0\d|1[0-5])$/.test(countdownLabel) && (
+        <div role="alert" className="bg-amber-100 p-2 text-center text-sm font-bold text-amber-900">休息即将结束，问卷尚未提交。草稿不会自动提交。</div>
+      )}
       <div className="no-scrollbar flex-1 overflow-y-auto p-6">
         <div
           className="mx-auto max-w-3xl rounded-2xl border border-[#eaecf0] bg-white p-8"
@@ -135,6 +138,7 @@ export default function BreakPage() {
             </div>
           ) : questionnaire && bootstrap ? (
             <QuestionnaireForm
+              key={questionnaire.segmentIndex}
               questionnaire={questionnaire}
               sessionCode={bootstrap.sessionCode}
               participantId={bootstrap.participantId}

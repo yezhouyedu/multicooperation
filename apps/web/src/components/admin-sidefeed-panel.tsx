@@ -29,18 +29,20 @@ type SideTaskItem = {
 };
 
 type SideTaskConfig = {
-  sideTaskContinuousIntervalSec: number;
-  sideTaskContinuousJitterSec: number;
-  sideTaskScrollDurationSec: number;
-  sideTaskHoldSec: number;
-  sideTaskFadeSec: number;
-  sideTaskContinuousPauseSec: number;
-  sideTaskBatchSizes: string;
-  sideTaskBatchTriggerSec: number;
-  sideTaskBatchPauseSec: number;
+  continuousIntervalSec: number;
+  continuousJitterSec: number;
+  scrollDurationSec: number;
+  holdSec: number;
+  fadeSec: number;
+  continuousPauseSec: number;
+  batchSizes: string;
+  batchTriggerSec: number;
+  batchPauseSec: number;
 };
 
 type SessionSummary = {
+  surveyOverview: { role: string; states: string[] }[];
+  experimentSnapshot?: { sideSchedule?: { version: string; sideTaskContinuousIntervalSec: number; sideTaskContinuousJitterSec: number } };
   id: string;
   code: string;
   status: string;
@@ -228,47 +230,57 @@ function ItemStatsSection() {
 
 function RhythmConfigSection() {
   const [config, setConfig] = useState<SideTaskConfig | null>(null);
+  const [minutes, setMinutes] = useState(0);
   const [status, setStatus] = useState('');
 
   async function load() {
     const res = await fetch(`${serverBaseUrl}/admin/experiment-config`, { cache: 'no-store' });
     const data = await res.json();
-    const sideTask = data.config?.sideTask;
-    if (sideTask) setConfig(sideTask);
+    const sideTask: SideTaskConfig = data.config?.sideTask;
+    if (!res.ok || !sideTask) throw new Error('无法读取任务2配置');
+    setConfig(sideTask);
+    setMinutes(data.config.workDurationMinutes);
+    return sideTask;
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => { void load().catch(() => setStatus('读取失败，请刷新')); }, []);
 
   async function save() {
     if (!config) return;
     setStatus('保存中...');
-    const res = await fetch(`${serverBaseUrl}/admin/experiment-config`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sideTask: config }),
-    });
-    if (res.ok) {
-      setStatus('已保存');
-    } else {
-      const data = await res.json().catch(() => null);
-      setStatus(`保存失败: ${data?.message ?? '未知错误'}`);
+    try {
+      const res = await fetch(`${serverBaseUrl}/admin/experiment-config`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sideTask: config }),
+      });
+      if (!res.ok) throw new Error((await res.json()).message ?? '配置无效');
+      const actual = await load();
+      setStatus((Object.keys(config) as (keyof SideTaskConfig)[]).every(k => config[k] === actual[k])
+        ? '已保存并核对，新配对生效' : '回读不一致，请检查配置');
+    } catch (error) {
+      setStatus(`未确认保存：${error instanceof Error ? error.message : '请刷新'}`);
     }
-    await load();
   }
 
-  if (!config) return <div className="text-sm text-slate-400">加载中...</div>;
+  if (!config) return <div className="text-sm text-slate-400">{status || '加载中...'}</div>;
+  const last = 39 * config.continuousIntervalSec;
+  const invalid = last + 30 > minutes * 60 || config.continuousIntervalSec <= 2 * config.continuousJitterSec;
 
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       <h2 className="mb-4 text-xl font-semibold">提醒频率参数</h2>
-      <p className="mb-4 text-sm text-slate-500">变量 A 操纵的是前端提醒频率，不是题目实际到达速度。后台题目两种模式都按同一个到达节奏（默认每 30 秒一道）进入队列；continuous 每道都提醒，batch 攒一段时间再提醒一次。</p>
+      <p className={`mb-4 text-sm ${invalid ? 'text-red-700' : 'text-slate-600'}`}>
+        两种提醒模式共用排程：每段 {minutes} 分钟，40 题，首题 00:00，末题 {Math.floor(last / 60)}:{String(last % 60).padStart(2, '0')}。
+        {invalid ? '题目可能乱序或末题不足30秒，请调整参数。' : `末题剩余 ${minutes * 60 - last} 秒。`}
+      </p>
 
       <div className="mb-4">
         <h3 className="mb-2 text-sm font-semibold text-slate-600">共享动画参数</h3>
         <div className="grid gap-3 md:grid-cols-3">
-          <ConfigNumber label="滚动时长 (秒)" value={config.sideTaskScrollDurationSec} onChange={(v) => setConfig((c) => c ? { ...c, sideTaskScrollDurationSec: v } : c)} defaultValue={12} />
-          <ConfigNumber label="停留时长 (秒)" value={config.sideTaskHoldSec} onChange={(v) => setConfig((c) => c ? { ...c, sideTaskHoldSec: v } : c)} defaultValue={5} />
-          <ConfigNumber label="淡出时长 (秒)" value={config.sideTaskFadeSec} onChange={(v) => setConfig((c) => c ? { ...c, sideTaskFadeSec: v } : c)} defaultValue={2} />
+          <ConfigNumber label="滚动时长 (秒)" value={config.scrollDurationSec} onChange={(v) => setConfig((c) => c ? { ...c, scrollDurationSec: v } : c)} defaultValue={12} />
+          <ConfigNumber label="停留时长 (秒)" value={config.holdSec} onChange={(v) => setConfig((c) => c ? { ...c, holdSec: v } : c)} defaultValue={5} />
+          <ConfigNumber label="淡出时长 (秒)" value={config.fadeSec} onChange={(v) => setConfig((c) => c ? { ...c, fadeSec: v } : c)} defaultValue={2} />
         </div>
       </div>
 
@@ -276,22 +288,22 @@ function RhythmConfigSection() {
         <div>
           <h3 className="mb-2 text-sm font-semibold text-blue-600">共享后台到达参数（两种模式共用）</h3>
           <div className="space-y-2">
-            <ConfigNumber label="题目到达间隔 (秒)" value={config.sideTaskContinuousIntervalSec} onChange={(v) => setConfig((c) => c ? { ...c, sideTaskContinuousIntervalSec: v } : c)} defaultValue={30} />
-            <ConfigNumber label="到达间隔抖动 (秒)" value={config.sideTaskContinuousJitterSec} onChange={(v) => setConfig((c) => c ? { ...c, sideTaskContinuousJitterSec: v } : c)} defaultValue={0} />
-            <ConfigNumber label="Continuous 提醒暂停 (秒)" value={config.sideTaskContinuousPauseSec} onChange={(v) => setConfig((c) => c ? { ...c, sideTaskContinuousPauseSec: v } : c)} defaultValue={15} />
+            <ConfigNumber label="题目到达间隔 (秒)" value={config.continuousIntervalSec} onChange={(v) => setConfig((c) => c ? { ...c, continuousIntervalSec: v } : c)} defaultValue={30} />
+            <ConfigNumber label="中间题随机偏移 ± (秒)" value={config.continuousJitterSec} onChange={(v) => setConfig((c) => c ? { ...c, continuousJitterSec: v } : c)} defaultValue={5} />
+            <ConfigNumber label="Continuous 提醒暂停 (秒)" value={config.continuousPauseSec} onChange={(v) => setConfig((c) => c ? { ...c, continuousPauseSec: v } : c)} defaultValue={15} />
           </div>
         </div>
         <div>
           <h3 className="mb-2 text-sm font-semibold text-purple-600">Batch 提醒参数</h3>
           <div className="space-y-2">
-            <ConfigNumber label="提醒间隔 (秒, 攒多久提醒一次)" value={config.sideTaskBatchTriggerSec} onChange={(v) => setConfig((c) => c ? { ...c, sideTaskBatchTriggerSec: v } : c)} defaultValue={300} />
-            <ConfigNumber label="Batch 提醒暂停 (秒)" value={config.sideTaskBatchPauseSec} onChange={(v) => setConfig((c) => c ? { ...c, sideTaskBatchPauseSec: v } : c)} defaultValue={60} />
+            <ConfigNumber label="提醒间隔 (秒, 攒多久提醒一次)" value={config.batchTriggerSec} onChange={(v) => setConfig((c) => c ? { ...c, batchTriggerSec: v } : c)} defaultValue={180} />
+            <ConfigNumber label="Batch 提醒暂停 (秒)" value={config.batchPauseSec} onChange={(v) => setConfig((c) => c ? { ...c, batchPauseSec: v } : c)} defaultValue={60} />
           </div>
         </div>
       </div>
 
       <div className="mt-4 flex items-center gap-3">
-        <button type="button" onClick={save} className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600">保存配置</button>
+        <button type="button" disabled={invalid || status === '保存中...'} onClick={save} className="rounded-lg bg-blue-500 px-4 py-2 text-sm font-medium text-white hover:bg-blue-600 disabled:opacity-50">保存配置</button>
         {status && <span className="text-sm text-slate-600">{status}</span>}
       </div>
     </section>
@@ -325,6 +337,13 @@ function SessionSideTaskSection() {
 
       {selected?.sideTaskConfig && (
         <div className="space-y-3">
+          <p className="text-sm">{selected.experimentSnapshot?.sideSchedule
+            ? `排程 ${selected.experimentSnapshot.sideSchedule.version}：${selected.experimentSnapshot.sideSchedule.sideTaskContinuousIntervalSec} 秒，偏移 ±${selected.experimentSnapshot.sideSchedule.sideTaskContinuousJitterSec} 秒`
+            : '旧局：无排程快照'}</p>
+          <div className="text-sm">
+            问卷状态（第一段 / 第二段 / 第三段 / 实验后）
+            {selected.surveyOverview?.map(row => <div key={row.role}>{row.role}：{row.states.join(' / ')}</div>)}
+          </div>
           <div className="grid gap-2 text-xs md:grid-cols-3">
             <div className="rounded bg-slate-50 p-2"><span className="text-slate-500">分发模式:</span> <span className="font-semibold">{selected.sideTaskConfig.dispatchMode}</span></div>
             <div className="rounded bg-slate-50 p-2"><span className="text-slate-500">叙事组:</span> <span className="font-semibold">{selected.sideTaskConfig.narrativeGroup}</span></div>

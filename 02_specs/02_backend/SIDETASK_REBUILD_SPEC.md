@@ -402,16 +402,16 @@ admin 后面至少要能操作 4 类东西。
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
 | `continuous_interval_sec` | 每道题之间的后台到达间隔秒数 | 30 |
-| `continuous_jitter_sec` | 间隔的随机波动范围（±秒） | 0 |
+| `continuous_jitter_sec` | 第 2–39 题相对基准时刻的独立偏移（±秒），首末不偏移 | 5 |
 | `continuous_pause_sec` | 淡出后到下一次提醒的暂停时长 | 15 |
 
 **batch 模式参数**：
 | 参数 | 说明 | 默认值 |
 |------|------|--------|
-| `batch_trigger_sec` | 每次提醒之间的间隔秒数（攒多久提醒一次） | 300 |
+| `batch_trigger_sec` | 每次提醒之间的间隔秒数（攒多久提醒一次） | 180 |
 | `batch_pause_sec` | 淡出后到下一次提醒的暂停时长 | 60 |
 
-> **设计意图**：后台到达速度在两种模式下保持一致，区别只在前端提醒频率。continuous 每来一道就提醒，batch 按配置的批量窗口集中提醒。admin 可以调整到达与提醒参数；已经创建的 Session 继续使用自己的条件与计划快照。
+> 2026-12-18 `formal40_v2`：后台到达速度在两种模式下保持一致，区别只在前端提醒频率。continuous 每来一道就提醒，batch 按配置的批量窗口集中提醒。`Session.experimentSnapshot.sideSchedule` 冻结工作时长、到达与提醒参数；首题 0 秒，末题 `39 × interval`，必须预留至少 30 秒，间隔大于偏移两倍。Admin 用 `sideTask` 短字段独立保存并回读，不覆盖其他设置。历史局无快照不补写。
 
 ### 6.3 实时 session 查看
 

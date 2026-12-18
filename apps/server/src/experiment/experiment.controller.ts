@@ -297,21 +297,21 @@ export class ExperimentController {
   @Post('session/:code/questionnaire')
   submitQuestionnaire(
     @Param('code') code: string,
-    @Body() body: { participantId: string; answers: Prisma.InputJsonValue },
+    @Body() body: { participantId: string; answers: Prisma.InputJsonValue; segmentIndex: number },
     @Headers('idempotency-key') key?: string,
   ) {
     const sessionCode = code.toUpperCase();
-    return this.idem(key, 'submit-questionnaire', `${sessionCode}:${body.participantId}`, () =>
-      this.experimentService.submitQuestionnaire(sessionCode, body.participantId, body.answers),
+    return this.idem(key, 'submit-questionnaire', `${sessionCode}:${body.participantId}:${body.segmentIndex}`, () =>
+      this.experimentService.submitQuestionnaire(sessionCode, body.participantId, body.answers, body.segmentIndex),
     );
   }
 
   @Post('session/:code/questionnaire/draft')
   saveQuestionnaireDraft(
     @Param('code') code: string,
-    @Body() body: { participantId: string; answers: Prisma.InputJsonValue },
+    @Body() body: { participantId: string; answers: Prisma.InputJsonValue; segmentIndex: number },
   ) {
-    return this.experimentService.saveQuestionnaireDraft(code.toUpperCase(), body.participantId, body.answers);
+    return this.experimentService.saveQuestionnaireDraft(code.toUpperCase(), body.participantId, body.answers, body.segmentIndex);
   }
 
   @Post('session/:code/sidetask/:planId/answer')
