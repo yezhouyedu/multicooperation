@@ -127,13 +127,13 @@ function InfoPointSection({
         <input type="checkbox" checked={checked} onChange={(event) => onToggle(event.target.checked)} disabled={disabled} />
         <strong className="font-bold">{checkedLabel}</strong>
       </label>
-      <DocTable minWidth="min-w-[920px]">
+      <DocTable minWidth="min-w-[440px]">
         <tbody>
           <tr>
-            <Th className="w-[90px]">序号</Th>
+            <Th className="w-[54px]">序号</Th>
             <Th>信息简述（≤50字）</Th>
-            <Th className="w-[280px]">证据来源（四选一）</Th>
-            <Th className="w-[90px]">操作</Th>
+            <Th className="w-[156px]">证据来源（四选一）</Th>
+            <Th className="w-[76px]">操作</Th>
           </tr>
           {rows.map((row, index) => (
             <tr key={`${title}-${index}`}>
@@ -176,23 +176,17 @@ function InfoPointSection({
               </Td>
             </tr>
           ))}
-          <tr>
-            <Td>+</Td>
-            <Td className="text-[#86909c]">添加一条信息点</Td>
-            <Td />
-            <Td>
-              <button
-                type="button"
-                onClick={onAddRow}
-                disabled={disabled || checked}
-                className="rounded border border-[#1e80ff] px-2 py-1 text-xs text-[#1e80ff] transition-colors duration-150 hover:bg-blue-50 disabled:opacity-50"
-              >
-                新增
-              </button>
-            </Td>
-          </tr>
         </tbody>
       </DocTable>
+      <button
+        type="button"
+        onClick={onAddRow}
+        disabled={disabled || checked}
+        className="flex w-full items-center justify-center gap-2 rounded border border-blue-200 bg-blue-50/50 px-3 py-2 text-[13px] font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        <span aria-hidden="true" className="text-base leading-none">+</span>
+        <span>添加一条信息点</span>
+      </button>
     </section>
   );
 }

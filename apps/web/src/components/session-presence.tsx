@@ -2,6 +2,7 @@
 
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { PracticePresenceContext } from './session-topbar';
 import { readSessionBootstrap } from '@/lib/session-runtime';
 
 type Report = {
@@ -30,7 +31,8 @@ export function SessionPresence({ children }: { children: React.ReactNode }) {
   const sequence = useRef(0);
   const result = state?.path === path ? state.report : null;
   const bar = useRef<HTMLDivElement>(null);
-  const visible = !!(result?.enabled && !result.quit && !result.stopped && (result.pre || result.phase === 'PRE_SEGMENT_INSTRUCTION'));
+  const workspace = path === '/workspace/a' || path === '/workspace/b';
+  const visible = !workspace && !!(result?.enabled && !result.quit && !result.stopped && (result.pre || result.phase === 'PRE_SEGMENT_INSTRUCTION'));
   useEffect(() => {
     if (!visible || !bar.current) return;
     const observer = new ResizeObserver(([entry]) => {
@@ -91,12 +93,14 @@ export function SessionPresence({ children }: { children: React.ReactNode }) {
     ? '长时间未收到队友连接信号，请联系实验负责人。' : result?.peer === '暂时断联'
     ? '队友暂时断联，正在等待重新连接。' : result?.longWait
     ? '等待时间较长，请联系实验负责人。' : result?.waitingSince ? `队友${result.peer}` : '';
-  return <>
+  // Both workspaces and the full-screen task 2 panel have their own header.
+  const controls = workspace && result?.enabled && result.pre ? { message, busy, quit } : null;
+  return <PracticePresenceContext.Provider value={controls}>
     {visible && result && <div ref={bar} className="sticky top-0 z-[140] flex min-h-9 shrink-0 items-center justify-end gap-3 border-b border-gray-200 bg-white px-4 py-1 text-sm text-gray-700" data-presence="">
       {result.waitingSince && <span className="shrink-0 tabular-nums">已等待 {Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,'0')}</span>}
       <span role="status" className={failure || result.longWait || result.peer?.endsWith('断联') ? 'text-amber-800' : ''}>{message}</span>
       {result.pre && <button disabled={busy} onClick={() => void quit()} className="shrink-0 text-red-700 hover:underline">退出实验</button>}
     </div>}
     {children}
-  </>;
+  </PracticePresenceContext.Provider>;
 }

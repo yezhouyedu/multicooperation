@@ -3,6 +3,7 @@
 import { AiChatPanel } from '@/components/ai-chat-panel';
 import { CaptureRegion, type CaptureRegionHandle } from '@/components/capture-region';
 import { WorkbenchLayout } from '@/components/workbench-layout';
+import { PracticePresenceControls } from './session-topbar';
 import { useAnswerQueue, useSideVisit } from '@/lib/side-recording';
 import { RuntimeState } from '@/lib/session-runtime';
 import { recordTimestampEvent } from '@/lib/timestamp-events';
@@ -516,11 +517,12 @@ export function SideTaskStrip({
       {expanded ? (
         <div className="side-panel-backdrop fixed inset-0 z-50 bg-[#f0f2f5]">
           <div className="side-panel-shell flex h-full flex-col">
-            <div className="flex h-12 items-center justify-between border-b border-[#e5e6eb] bg-white px-5 shadow-sm">
+            <div className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#e5e6eb] bg-white px-5 py-2 shadow-sm">
               <div className="text-sm font-bold text-[#1d2129]">
                 任务2处理区
               </div>
               {saveStatus}
+              {phase === 'practice' && <PracticePresenceControls />}
               <button
                 type="button"
                 onClick={() => returnMain('return_button')}

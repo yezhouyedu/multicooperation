@@ -102,6 +102,7 @@ export default function WorkspaceAPage() {
       <div className="flex h-full flex-col">
         <SessionTopbar
           roleLabel="A"
+          practiceControls={isPractice && !sideTaskExpanded}
           currentLabel={company?.name ?? '当前项目'}
           stageLabel={isPractice ? '测试轮剩余时间' : '当前阶段剩余时间'}
           countdownLabel={countdownLabel}

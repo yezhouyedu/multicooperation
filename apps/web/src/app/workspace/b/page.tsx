@@ -298,6 +298,7 @@ export default function WorkspaceBPage() {
       <div className="flex h-full min-h-0 flex-col overflow-hidden">
         <SessionTopbar
           roleLabel="B"
+          practiceControls={isPractice && !sideTaskExpanded}
           currentLabel={company?.name ?? '当前项目'}
           stageLabel={isPractice ? '测试轮剩余时间' : '当前阶段剩余时间'}
           countdownLabel={countdownLabel}

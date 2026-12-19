@@ -1,5 +1,31 @@
 'use client';
 
+import { createContext, useContext } from 'react';
+
+export const PracticePresenceContext = createContext<{ message: string; busy: boolean; quit: () => void } | null>(null);
+
+function QuitButton({ onQuit, busy = false }: { onQuit: () => void; busy?: boolean }) {
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      onClick={onQuit}
+      className="shrink-0 rounded-md border border-red-200 bg-red-50/50 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
+    >
+      退出实验
+    </button>
+  );
+}
+
+export function PracticePresenceControls() {
+  const controls = useContext(PracticePresenceContext);
+  if (!controls) return null;
+  return <>
+    {controls.message && <span role="status" className="text-xs text-amber-800">{controls.message}</span>}
+    <QuitButton onQuit={controls.quit} busy={controls.busy} />
+  </>;
+}
+
 export type SessionTopbarProps = {
   roleLabel: string;
   currentLabel: string;
@@ -8,6 +34,7 @@ export type SessionTopbarProps = {
   taskCountdownLabel?: string | null;
   connectionStatus?: 'connecting' | 'connected' | 'reconnecting' | 'polling' | 'offline';
   pendingDraftCount?: number;
+  practiceControls?: boolean;
   onQuit?: () => void;
 };
 
@@ -19,6 +46,7 @@ export function SessionTopbar({
   taskCountdownLabel,
   connectionStatus,
   pendingDraftCount = 0,
+  practiceControls = false,
   onQuit,
 }: SessionTopbarProps) {
   const statusLabel =
@@ -43,7 +71,7 @@ export function SessionTopbar({
   return (
     <nav
       aria-label="实验状态栏"
-      className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[#eaecf0] bg-white px-5 py-2 sm:flex-nowrap sm:py-0"
+      className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-[#eaecf0] bg-white px-5 py-2"
       style={{ boxShadow: 'var(--shadow-topbar)' }}
     >
       <div className="flex min-w-0 items-center gap-3">
@@ -57,16 +85,8 @@ export function SessionTopbar({
         </div>
       </div>
 
-      <div className="flex max-w-full flex-wrap items-center justify-end gap-2 sm:flex-nowrap">
-        {onQuit ? (
-          <button
-            type="button"
-            onClick={onQuit}
-            className="shrink-0 rounded-md border border-red-200 bg-red-50/50 px-2 py-1 text-xs font-medium text-red-600 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-400"
-          >
-            退出实验
-          </button>
-        ) : null}
+      <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+        {onQuit ? <QuitButton onQuit={onQuit} /> : practiceControls && <PracticePresenceControls />}
         {statusLabel ? (
           <div className={`rounded-md border px-3 py-1 text-xs font-medium ${statusClass}`}>
             {statusLabel}
