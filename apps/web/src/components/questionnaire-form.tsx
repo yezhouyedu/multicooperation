@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import type { QuestionnaireItem, QuestionnaireTemplate } from '@/lib/session-runtime';
 import { recordTimestampEvent } from '@/lib/timestamp-events';
@@ -136,7 +137,7 @@ export function QuestionnaireForm({ questionnaire, submitting = false, submitLab
       }
       setDraftState('saving');
       try {
-        const response = await fetch(`${process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001'}/experiment/session/${sessionCode}/questionnaire/draft`, {
+        const response = await participantFetch(`${process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001'}/experiment/session/${sessionCode}/questionnaire/draft`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ participantId, answers: draftPayload, segmentIndex }),

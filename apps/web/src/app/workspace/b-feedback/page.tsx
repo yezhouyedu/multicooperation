@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { BFeedbackForm } from '@/components/b-feedback-form';
 import { SessionTopbar } from '@/components/session-topbar';
@@ -46,7 +47,7 @@ export default function WorkspaceBFeedbackPage() {
 
   async function handleSubmitted() {
     if (!bootstrap || !runtime?.currentTask) return;
-    const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/b-complete`, {
+    const response = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/b-complete`, {
       method: 'POST',
       headers: idempotencyHeaders(`b-complete:${bootstrap.sessionCode}:${runtime.currentTask.id}`, { 'X-Participant-Id': bootstrap.participantId }),
     });

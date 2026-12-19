@@ -4,8 +4,12 @@ describe('pairing admission transaction', () => {
   it('uses a fresh post-lock snapshot and never borrows another connection for audit', async () => {
     const tx = {
       $executeRaw: jest.fn(),
-      session: { findFirst: jest.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 's', code: 'CODE', pairings: [{ id: 'pair', participantAId: 'first', participantBId: null }] }), update: jest.fn() },
-      participant: { update: jest.fn(), findUnique: jest.fn().mockResolvedValue({ id: 'second', isActive: true }) },
+      queueRound:{findUniqueOrThrow:jest.fn().mockResolvedValue({number:1})},
+      experimentConfig:{findUnique:jest.fn().mockResolvedValue(null)},
+      admission:{findMany:jest.fn().mockResolvedValue([{id:'a',round:1,runId:null,mode:'manual',sessionId:'s',participantId:'first',
+        lastSeenAt:new Date(),confirmAt:new Date(Date.now()+300000)}]),findFirst:jest.fn(),create:jest.fn(({data})=>({...data,id:'b',version:1})),updateMany:jest.fn()},
+      session: { findFirst: jest.fn().mockResolvedValue(null), findUniqueOrThrow:jest.fn().mockResolvedValue({ id: 's', status:'WAITING', code: 'CODE', pairings: [{ id: 'pair', participantAId: 'first', participantBId: null }] }), update: jest.fn() },
+      participant: {findMany:jest.fn().mockResolvedValue([{id:'first'}]), update: jest.fn(), findUnique: jest.fn().mockResolvedValue({ id: 'second', isActive: true }) },
       financeConfig: { findUnique: jest.fn().mockResolvedValue(null) },
       pairing: { update: jest.fn() }, experimentEvent: { create: jest.fn(), createMany: jest.fn() },
     };

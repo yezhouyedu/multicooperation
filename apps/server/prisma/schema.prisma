@@ -14,6 +14,7 @@ enum ParticipantRole {
 
 enum SessionStatus {
   WAITING
+  QUEUE_ENDED
   MATCHED
   IN_PROGRESS
   COMPLETED
@@ -69,6 +70,7 @@ model Participant {
 }
 
 model Session {
+  admissions           Admission[]
   id                   String                      @id @default(cuid())
   code                 String                      @unique
   status               SessionStatus               @default(WAITING)
@@ -113,6 +115,36 @@ model Session {
 }
 
 // Separate from Session.updatedAt (exported as the end of the working period).
+model QueueRound {
+  id     String @id @default("default")
+  number Int    @default(1)
+}
+
+model Admission {
+  id              String    @id @default(cuid())
+  sessionId       String
+  participantId   String
+  round           Int?
+  runId           String?
+  mode            String?
+  enteredAt       DateTime?
+  confirmAt       DateTime?
+  lastSeenAt      DateTime?
+  endedAt         DateTime?
+  reason          String?
+  attempts        Int?
+  expirations     Int?
+  tokenHash       String?
+  version         Int       @default(1)
+  blocked         Int       @default(0)
+  rejected        Int       @default(0)
+  session         Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, participantId])
+  @@index([participantId, enteredAt])
+  @@index([reason, enteredAt])
+}
+
 model SessionPresence {
   sessionId String   @id
   session   Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)

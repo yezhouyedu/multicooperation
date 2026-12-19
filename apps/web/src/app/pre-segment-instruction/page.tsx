@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { useSessionRuntime } from '@/lib/session-runtime';
 import { OnlineIntegrityGuard } from '@/components/online-integrity-guard';
@@ -61,7 +62,7 @@ export default function PreSegmentInstructionPage() {
     const key = `${bootstrap.sessionCode}:${bootstrap.participantId}:${instruction.workSegment}`;
     if (openedRef.current === key || instruction.openedAt) return;
     openedRef.current = key;
-    fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/pre-segment-instruction/open`, {
+    participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/pre-segment-instruction/open`, {
       method: 'POST',
       headers: idempotencyHeaders(`pre-segment-open:${key}`, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ participantId: bootstrap.participantId }),
@@ -94,7 +95,7 @@ export default function PreSegmentInstructionPage() {
     setSubmitting(true);
     setError('');
     try {
-      const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/pre-segment-instruction/complete`, {
+      const response = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/pre-segment-instruction/complete`, {
         method: 'POST',
         headers: idempotencyHeaders(
           `pre-segment-complete:${bootstrap.sessionCode}:${bootstrap.participantId}:${instruction.workSegment}`,

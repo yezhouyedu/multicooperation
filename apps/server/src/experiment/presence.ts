@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
+import { admissionVariables, queueState } from '../auth/admission';
 import { ParticipantRole as Role, Prisma, PrismaClient, SessionPresence } from '@prisma/client';
 
 type Signal = { last?: number; phase?: string };
@@ -106,11 +107,63 @@ function describe(s: Summary, now: number) {
 export async function monitor(db: PrismaClient, current: boolean) {
   const run = (await db.experimentConfig.findUnique({ where: { id: 'default' } }))?.activeExperimentRunId;
   const sessions = await db.session.findMany({
-    where: current && run ? { OR: [{ experimentRunId: run }, { status: 'WAITING' }] } : {},
+    where: {status:{notIn:['WAITING','QUEUE_ENDED']},...(current && run ? { experimentRunId: run } : {})},
     select, orderBy: { createdAt: 'desc' },
   });
   const now = Date.now();
-  return { now, run, rows: sessions.map(s => describe(s, now)).sort((a,b) => Number(!!b.issues.length) - Number(!!a.issues.length)) };
+  const ids = sessions.flatMap(s => s.pairings.flatMap(p => [p.participantAId,p.participantBId])).filter((id):id is string=>!!id);
+  const people = await db.participant.findMany({where:{id:{in:ids}},select:{id:true,phone:true}});
+  const suffix = new Map(people.map(p => [p.id,p.phone?.slice(-4)]));
+  const rows = sessions.map(s => {
+    const summary = describe(s,now);
+    const pair = s.pairings[0];
+    return {...summary,members:summary.members.map(m=>({...m,
+      suffix:suffix.get((m.role==='A'?pair?.participantAId:pair?.participantBId)??'')}))};
+  });
+  return { now, run, queue:await queueOverview(db), rows: rows.sort((a,b) => Number(!!b.issues.length) - Number(!!a.issues.length)) };
+}
+
+export async function queueOverview(db: PrismaClient) {
+  const {number:round}=await db.queueRound.findUniqueOrThrow({where:{id:'default'}});
+  const entries=await db.admission.findMany({
+    where:{ OR:[{reason:null},{reason:{notIn:['matched','legacy_matched']}}] },
+    orderBy:{enteredAt:'desc'},
+  });
+  const people=await db.participant.findMany({where:{id:{in:entries.map(r=>r.participantId)}},select:{id:true,phone:true}});
+  const phones=new Map(people.map(p=>[p.id, p.phone ? `***${p.phone.slice(-4)}` : '未知']));
+  const now=Date.now();
+  return {round,now,entries:entries.map(r=>({id:r.id,round:r.round,phone:phones.get(r.participantId)??'已归档',
+    enteredAt:r.enteredAt,last:r.lastSeenAt,endedAt:r.endedAt,state:queueState(r,now)}))};
+}
+
+export async function personDetail(db: PrismaClient, code:string, role:string) {
+  const s=await db.session.findUniqueOrThrow({where:{code},select});
+  const id=role==='A'?s.pairings[0]?.participantAId:role==='B'?s.pairings[0]?.participantBId:null;
+  if (!id) throw new BadRequestException('没有对应成员');
+  const where={sessionId:s.id,participantId:id};
+  const [admission,integrity,events,tasks,answered,questions,person,panel]=await Promise.all([
+    db.admission.findUnique({where:{sessionId_participantId:where}}),
+    db.participantIntegrityState.findFirst({where}),
+    db.experimentEvent.findMany({where,orderBy:{serverTime:'desc'},take:30,select:{eventType:true,serverTime:true}}),
+    db.taskAssignment.findMany({where:{sessionId:s.id,phase:'FORMAL'},select:{aStartedAt:true,aSubmittedAt:true,bAssignedAt:true,bCompletedAt:true,company:{select:{name:true}}}}),
+    db.sideTaskExposureLog.count({where:{...where,eventType:'side_task_answered',plan:{segmentIndex:{gt:0}}}}),
+    db.aiMessageLog.count({where:{...where,messageRole:'user',phase:'FORMAL'}}),
+    db.participant.findUnique({where:{id},select:{phone:true}}),
+    db.experimentEvent.findFirst({where:{...where,phase:'FORMAL',segmentIndex:s.currentSegmentIndex,
+      eventType:{in:['side_area_entered','main_area_returned']}},orderBy:{serverTime:'desc'},select:{eventType:true}}),
+  ]);
+  const summary=describe(s,Date.now());
+  const member=summary.members.find(m=>m.role===role)!;
+  const timeline=events.map(e=>({kind:e.eventType,at:e.serverTime}));
+  const current=tasks.find(t=>role==='A'?t.aStartedAt&&!t.aSubmittedAt:t.bAssignedAt&&!t.bCompletedAt);
+  const last=admission?.lastSeenAt ?? member.last;
+  return {code,role,phone:person?.phone,phase:summary.phase,step:member.step,link:member.link,last,
+    active:!!last && Date.now()-Number(last)<30000, activity:integrity?.lastValidActivityAt,
+    integrity:integrity?.currentState, issues:summary.issues, timeline, answered, questions,
+    panel:s.runtimePhase==='FORMAL_WORK' && panel ? (panel.eventType==='side_area_entered'?'任务2':'任务1'):null,
+    company:s.runtimePhase==='FORMAL_WORK'?current?.company.name:null,
+    completed:tasks.filter(t=>role==='A'?t.aSubmittedAt:t.bCompletedAt).length,
+    access:admissionVariables(admission??undefined)};
 }
 
 export async function lockPresence(tx: Prisma.TransactionClient, code: string) {
@@ -137,7 +190,7 @@ export async function updatePresence(db: PrismaClient, code: string, action: 'pu
     const row = s.presence;
     if (!row) {
       if (action !== 'pulse') throw new ConflictException('旧场次不支持此操作');
-      return { enabled: false };
+      return { enabled: false, legacy: true };
     }
     const now = Date.now();
     const data = row.data as Presence;

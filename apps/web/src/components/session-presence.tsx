@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -6,6 +7,7 @@ import { PracticePresenceContext } from './session-topbar';
 import { readSessionBootstrap } from '@/lib/session-runtime';
 
 type Report = {
+  legacy?: boolean;
   enabled: boolean; pre: boolean; phase: string; peer: string; longWait: boolean; recovering: boolean;
   waitingSince: number | null; now: number; stopped: boolean; quit: 'self' | 'peer' | null;
 };
@@ -14,7 +16,7 @@ const base = process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001';
 async function send(quit: boolean) {
   const session = readSessionBootstrap();
   if (!session) return null;
-  const response = await fetch(`${base}/experiment/session/${session.sessionCode}/${quit ? 'pre-formal-quit' : 'presence'}`, {
+  const response = await participantFetch(`${base}/experiment/session/${session.sessionCode}/${quit ? 'pre-formal-quit' : 'presence'}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ participantId: session.participantId, confirmed: quit }), signal: AbortSignal.timeout(8000),
   });
@@ -54,7 +56,8 @@ export function SessionPresence({ children }: { children: React.ReactNode }) {
           setFailure(false);
           setState({ path, report });
         }
-        if (!report.enabled || report.stopped) return;
+        // A pre-formal quit is held until the administrator confirms termination.
+        if ((!report.enabled && !report.legacy) || report.stopped) return;
       } catch {
         if (!disposed && version === sequence.current) setFailure(true);
       }

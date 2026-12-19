@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { admissionLock, rotateQueue } from '../auth/admission';
 import {
   ExperimentCondition,
   experimentBlockSeed,
@@ -37,11 +38,13 @@ export class ExperimentConditionAssignmentService {
 
   async activateRun(runId: string) {
     return this.prisma.$transaction(async (tx) => {
+      await admissionLock(tx);
       const run = await tx.experimentRun.findUnique({ where: { id: runId } });
       if (!run) throw new NotFoundException('实验局不存在');
       if (run.designVersion !== DESIGN_VERSION) {
         throw new BadRequestException('该实验局属于旧七条件设计，不能重新启用；请创建新的九条件实验局');
       }
+      if (run.status!=='ACTIVE') await rotateQueue(tx,'run_changed');
       await tx.experimentRun.updateMany({
         where: { status: 'ACTIVE', id: { not: runId } },
         data: { status: 'CLOSED', closedAt: new Date() },
@@ -81,6 +84,8 @@ export class ExperimentConditionAssignmentService {
 
   async useManualMode() {
     return this.prisma.$transaction(async (tx) => {
+      await admissionLock(tx);
+      await rotateQueue(tx,'mode_changed');
       await tx.experimentRun.updateMany({
         where: { status: 'ACTIVE' },
         data: { status: 'CLOSED', closedAt: new Date() },
@@ -95,6 +100,8 @@ export class ExperimentConditionAssignmentService {
 
   async closeRun(runId: string) {
     return this.prisma.$transaction(async (tx) => {
+      await admissionLock(tx);
+      if (await tx.experimentConfig.count({where:{activeExperimentRunId:runId}})) await rotateQueue(tx,'run_changed');
       const run = await tx.experimentRun.findUnique({ where: { id: runId } });
       if (!run) throw new NotFoundException('实验局不存在');
       const closed = await tx.experimentRun.update({

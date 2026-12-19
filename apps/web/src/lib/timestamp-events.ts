@@ -1,3 +1,4 @@
+import { participantFetch } from '@/lib/participant-fetch';
 const serverBaseUrl = process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001';
 
 type TimestampEventInput = {
@@ -23,7 +24,7 @@ export async function recordTimestampEvent(input: TimestampEventInput) {
     ...(input.payload ?? {}),
     clientEventId: input.payload?.clientEventId ?? createClientEventId(input.eventType),
   };
-  const response = await fetch(`${serverBaseUrl}/experiment/session/${input.sessionCode}/timestamps/event`, {
+  const response = await participantFetch(`${serverBaseUrl}/experiment/session/${input.sessionCode}/timestamps/event`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     keepalive: true,

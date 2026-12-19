@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { persistDraft } from '@/lib/draft-sync';
 import { idempotencyHeaders } from '@/lib/idempotency';
@@ -211,7 +212,7 @@ export function BFeedbackForm({
     };
     try {
       if (!await saveDraft(true)) throw new Error('草稿尚未同步或存在版本冲突，已保留本地内容，请联系研究员');
-      const res = await fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
+      const res = await participantFetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
         method: 'POST',
         headers: idempotencyHeaders(`progress:${sessionCode}:${taskId}:b_feedback_submitted`, {
           'Content-Type': 'application/json',
@@ -221,7 +222,7 @@ export function BFeedbackForm({
       if (!res.ok) throw new Error('提交失败');
 
       if (phase === 'formal' && q1 === '是') {
-        const feedbackResponse = await fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
+        const feedbackResponse = await participantFetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
           method: 'POST',
           headers: idempotencyHeaders(`progress:${sessionCode}:${taskId}:b_feedback_to_a`, {
             'Content-Type': 'application/json',

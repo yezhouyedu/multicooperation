@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { useSessionRuntime } from '@/lib/session-runtime';
 import { idempotencyHeaders } from '@/lib/idempotency';
@@ -72,7 +73,7 @@ export default function ReadyClientPage() {
     setError('');
     try {
       if (target === 'formal' && runtime && !runtime.onlineIntegrity.commitmentCompleted) {
-        const commitmentResponse = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/integrity/commitment`, {
+        const commitmentResponse = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/integrity/commitment`, {
           method: 'POST',
           headers: idempotencyHeaders(`integrity-commitment:${bootstrap.sessionCode}:${bootstrap.participantId}`, { 'Content-Type': 'application/json' }),
           body: JSON.stringify({ participantId: bootstrap.participantId, accepted, answers: ruleAnswers }),
@@ -83,7 +84,7 @@ export default function ReadyClientPage() {
         }
       }
       const endpoint = target === 'practice' ? 'ready-practice' : 'ready-formal';
-      const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/${endpoint}`, {
+      const response = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/${endpoint}`, {
         method: 'POST',
         headers: idempotencyHeaders(`${endpoint}:${bootstrap.sessionCode}:${bootstrap.participantId}`, {
           'Content-Type': 'application/json',

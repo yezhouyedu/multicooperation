@@ -62,3 +62,15 @@ export function openFinance(row: RecordContext & { ciphertext: string }) {
   cipher.setAuthTag(bytes.subarray(-16));
   return JSON.parse(Buffer.concat([cipher.update(bytes.subarray(12, -16)), cipher.final()]).toString()) as Form & { phone: string; values: string[] };
 }
+
+// Two live waiters can coexist after a network interruption. Keep exactly one finance record per person.
+export async function moveWaitingFinance(tx: Prisma.TransactionClient, participantId: string, from: string, sessionId: string) {
+  const row = await tx.financeIdentity.findUnique({ where: { sessionId_participantId: { sessionId: from, participantId } } });
+  if (!row) return;
+  const form = openFinance(row);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', financeKey(), iv);
+  cipher.setAAD(binding({ ...row, sessionId }));
+  const bytes = Buffer.concat([iv, cipher.update(JSON.stringify(form)), cipher.final(), cipher.getAuthTag()]);
+  await tx.financeIdentity.update({ where: { id: row.id }, data: { sessionId, ciphertext: bytes.toString('base64') } });
+}

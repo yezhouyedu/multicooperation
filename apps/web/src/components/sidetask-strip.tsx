@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { AiChatPanel } from '@/components/ai-chat-panel';
 import { CaptureRegion, type CaptureRegionHandle } from '@/components/capture-region';
@@ -83,7 +84,7 @@ export function SideTaskStrip({
       if (!participantId || planIds.length === 0) return;
       for (const planId of planIds) {
         try {
-          await fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/sidetask/${planId}/exposure`, {
+          await participantFetch(`${serverBaseUrl}/experiment/session/${sessionCode}/sidetask/${planId}/exposure`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ participantId, eventType: 'side_task_released' }),
@@ -164,7 +165,7 @@ export function SideTaskStrip({
       if (!participantId || planIds.length === 0) return;
       for (const planId of planIds) {
         try {
-          await fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/sidetask/${planId}/exposure`, {
+          await participantFetch(`${serverBaseUrl}/experiment/session/${sessionCode}/sidetask/${planId}/exposure`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({

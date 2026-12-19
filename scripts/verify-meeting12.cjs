@@ -21,10 +21,18 @@ const base = 'http://127.0.0.1:3001';
 const web = 'http://127.0.0.1:13000';
 const stamp = randomUUID();
 let app, browser, auth;
+const logins = new Map();
+function storage(id) {
+  const login=logins.get(id);
+  return login ? {exp_login_token:login.token,exp_login_version:String(login.version),exp_admission_id:login.admissionId} : {};
+}
 async function api(route, body, expected = 0, headers = {}) {
+  const participant=body?.participantId ?? headers['X-Participant-Id'];
+  if(participant && logins.has(participant)) headers={'X-Experiment-Token':logins.get(participant).token,...headers};
   const response = await fetch(base + route, { method: body ? 'POST' : 'GET', body: JSON.stringify(body),
     headers: { 'Content-Type': 'application/json', ...headers } });
   const data = await response.json();
+  if(route==='/auth/login' && data.token) logins.set(data.participantId,data);
   if (expected ? response.status !== expected : !response.ok) throw Error(`${route}: ${response.status} ${data.message}`);
   return data;
 }
@@ -73,7 +81,7 @@ async function main() {
   await api('/admin/finance/records', undefined, 401);
   const config = await finance('config');
   assert.equal(config.enabled, false);
-  const phones = ['01','02','03'].map(n => stamp + n);
+  const phones = ['01','02','03'].map(n => (process.argv.includes('--admission')?'000000000':stamp) + n);
   await db.participant.createMany({ data: phones.map(phone => ({ phone })) });
   const before = async () => Promise.all([db.session.count(), db.experimentEvent.count(), db.pairing.count(), db.financeIdentity.count()]);
   const start = await before();
@@ -101,8 +109,10 @@ async function main() {
   await api('/auth/login', { phone: phones[0], identity: { ...identity, ticket: 'invalid' } }, 400);
   assert.deepEqual(await before(), start);
   await finance('config', { ...config, enabled: true, fields: ['证件','姓名','测试'] });
-  const pair = await Promise.all([1,2].map(() => api('/auth/login', { phone: phones[0], identity })));
-  assert.equal(pair[0].sessionCode, pair[1].sessionCode);
+  const results=await Promise.allSettled([1,2].map(() => api('/auth/login', { phone: phones[0], identity })));
+  const pair=results.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  assert.equal(pair.length,1);
+  assert.match(results.find(r=>r.status==='rejected').reason.message,/409/);
   assert.equal(await db.financeIdentity.count(), start[3] + 1);
   const next = await api('/auth/login', { phone: phones[1] });
   assert.equal(next.identity.fields.length, 3);
@@ -115,12 +125,16 @@ async function main() {
   assert.deepEqual(session.randomizationAudit.experimentRandomization, session.experimentSnapshot);
   const { participantAId: a, participantBId: b } = session.pairings[0];
   const prefix = `/experiment/session/${code}`;
+  if (process.argv.includes('--admission')) {
+    await require('./verify-admission.cjs')({db,app,browser,api,web,auth,session,a,b,prefix,ExportService,logins,storage});
+    return;
+  }
   if (process.argv.includes('--workspace-ui')) {
-    await require('./verify-workspace-ui.cjs')({ db, browser, web, session, a, b });
+    await require('./verify-workspace-ui.cjs')({ db, browser, web, session, a, b, storage });
     return;
   }
   if (process.argv.includes('--presence')) {
-    await require('./verify-presence.cjs')({ db, app, browser, api, web, auth, session, a, b, prefix, ExportService });
+    await require('./verify-presence.cjs')({ db, app, browser, api, web, auth, session, a, b, prefix, ExportService, storage });
     return;
   }
   const rows = (await finance('records')).filter(r => r.session === code);
@@ -154,12 +168,13 @@ async function main() {
   await page.getByText(code).first().waitFor();
   assert(!(await page.locator('body').innerText()).includes('TEST-PRIVATE'));
   for (const [role, id] of [['A', a], ['B', b]]) {
-    await page.evaluate(({role,id,code}) => {
+    await page.evaluate(({role,id,code,credentials}) => {
       sessionStorage.clear();
+      Object.assign(sessionStorage,credentials);
       sessionStorage.setItem('exp_participant_id', id);
       sessionStorage.setItem('exp_role', role);
       sessionStorage.setItem('exp_session_code', code);
-    }, {role,id,code});
+    }, {role,id,code,credentials:storage(id)});
     await page.goto(web + '/instruction');
     await page.getByText('得 0.5 分', {exact:true}).waitFor();
     assert((await page.locator('body').innerText()).includes(role === 'A' ? '作为角色A' : '你的任务分为两个阶段'));

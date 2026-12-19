@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-module.exports = async ({ db, app, browser, api, web, auth, session, a, b, prefix, ExportService }) => {
+module.exports = async ({ db, app, browser, api, web, auth, session, a, b, prefix, ExportService, storage }) => {
   const {id:sessionId,code} = session;
   const pulse = id => api(`${prefix}/presence`, {participantId:id});
   const stop = `/admin/monitor/${code}/terminate`;
@@ -43,12 +43,13 @@ module.exports = async ({ db, app, browser, api, web, auth, session, a, b, prefi
     const page = await browser.newPage({viewport:{width:1280,height:800}});
     page.setDefaultTimeout(16000);
     await page.goto(web+'/login');
-    await page.evaluate(({participantId,role,code,token})=>{
+    await page.evaluate(({participantId,role,code,token,credentials})=>{
+      Object.assign(sessionStorage,credentials);
       sessionStorage.setItem('exp_session_code',code);
       sessionStorage.setItem('exp_participant_id',participantId);
       sessionStorage.setItem('exp_role',role);
       sessionStorage.setItem('admin_auth_token',token);
-    },{participantId,role,code,token:auth.Authorization.slice(7)});
+    },{participantId,role,code,token:auth.Authorization.slice(7),credentials:storage(participantId)});
     await page.goto(web+(participantId?'/ready?target=formal':'/admin'));
     return page;
   };

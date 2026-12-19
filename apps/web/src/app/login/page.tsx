@@ -26,7 +26,7 @@ export default function LoginPage() {
       const res = await fetch(`${serverBaseUrl}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: trimmed, identity: identity ? { ticket: identity.ticket, values } : undefined }),
+        body: JSON.stringify({ phone: trimmed, admissionVersion: 1, identity: identity ? { ticket: identity.ticket, values } : undefined }),
         cache: 'no-store',
       });
       const data = await res.json();
@@ -41,6 +41,9 @@ export default function LoginPage() {
         return;
       }
       setValues([]);
+      sessionStorage.setItem('exp_login_token',data.token);
+      sessionStorage.setItem('exp_login_version',String(data.version));
+      sessionStorage.setItem('exp_admission_id',data.admissionId);
       sessionStorage.setItem('exp_prefer_fullscreen', '1');
       sessionStorage.setItem('exp_participant_id', data.participantId);
       if (data.role) {

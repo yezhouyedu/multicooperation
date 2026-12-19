@@ -1,4 +1,6 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { AccessGuard } from './auth/access.guard';
 import { ConfigModule } from '@nestjs/config';
 import { AdminModule } from './admin/admin.module';
 import { AiModule } from './ai/ai.module';
@@ -26,6 +28,6 @@ import { PlatformLivenessService } from './operations/platform-liveness.service'
     RecordingModule,
   ],
   controllers: [AppController, ExperimentController, PresenceController],
-  providers: [AppService, ExperimentService, IdempotencyService, PlatformLivenessService],
+  providers: [AppService, ExperimentService, IdempotencyService, PlatformLivenessService, {provide:APP_GUARD,useClass:AccessGuard}],
 })
 export class AppModule {}

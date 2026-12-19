@@ -578,9 +578,16 @@ function ParticipantsTab() {
   async function setExperimentOpen(isActive: boolean) {
     if (participants.length === 0) return;
     const action = isActive ? '开始实验' : '关闭实验';
-    if (!isActive && !window.confirm('确认关闭实验吗？关闭后名单保留，但所有被试将无法登录进入。')) return;
+    if (!isActive && !window.confirm('确认关闭实验吗？名单保留，未配对等待结束，所有被试将无法登录进入。')) return;
     setStatus(`${action}处理中...`);
     try {
+      if (isActive) {
+        const snapshot=await fetch(`${serverBaseUrl}/admin/queue`,{cache:'no-store'});
+        if (!snapshot.ok) throw Error();
+        const {entries}=await snapshot.json();
+        const count=entries.filter((e:{state:string})=>['online','confirm','paused'].includes(e.state)).length;
+        if(!window.confirm(`确认开启新的登录轮次？目前有 ${count} 人尚未配对，开启后旧队列将失效。已配对组不受影响。`)) { setStatus('已取消');return; }
+      }
       const response = await fetch(`${serverBaseUrl}/admin/participants/set-active`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

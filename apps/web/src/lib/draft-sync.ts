@@ -1,6 +1,8 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { createIdempotencyKey } from './idempotency';
+import { loginScope } from './participant-fetch';
 
 const serverBaseUrl = process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001';
 export type DraftSection = 'main' | 'feedback';
@@ -13,7 +15,7 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 const syncing = new Map<string, Promise<void>>();
 
 export function draftRecordKey(sessionCode: string, taskId: string, role: DraftRole, section: DraftSection = 'main') {
-  return `${sessionCode.toUpperCase()}:${taskId}:${role}:${section}`;
+  return `${loginScope()}:${sessionCode.toUpperCase()}:${taskId}:${role}:${section}`;
 }
 
 function openDb() {
@@ -95,7 +97,7 @@ async function syncKey(key: string) {
   for (let i = 0; i < 10; i += 1) {
     if (typeof navigator !== 'undefined' && !navigator.onLine) return;
     let item = await read<QueuedDraft | undefined>('draftQueue', key);
-    if (!item || item.conflict) return;
+    if (!item || item.conflict || !key.startsWith(`${loginScope()}:`)) return;
     if (!item.mutationId || item.revision === undefined) {
       await mutate(key, (local, queued) => {
         if (!queued) return {};
@@ -109,7 +111,7 @@ async function syncKey(key: string) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
-      const response = await fetch(`${serverBaseUrl}/experiment/session/${item.sessionCode}/tasks/${item.taskId}/draft`, {
+      const response = await participantFetch(`${serverBaseUrl}/experiment/session/${item.sessionCode}/tasks/${item.taskId}/draft`, {
         method: 'POST', signal: controller.signal,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ participantId: item.participantId ?? sessionStorage.getItem('exp_participant_id'), role: item.role, section: item.section, payload: item.payload, expectedRevision: item.revision ?? 0, mutationId: item.mutationId }),
@@ -144,16 +146,20 @@ async function syncKey(key: string) {
   }
 }
 
-export async function getPendingDraftCount() { return (await read<QueuedDraft[]>('draftQueue')).length; }
+async function pending() {
+  const prefix=`${loginScope()}:`;
+  return (await read<QueuedDraft[]>('draftQueue')).filter(item=>item.key.startsWith(prefix));
+}
+export async function getPendingDraftCount() { return (await pending()).length; }
 
 export async function flushDraftQueue() {
-  const items = await read<QueuedDraft[]>('draftQueue');
+  const items = await pending();
   for (const item of items) await synchronize(item.key);
   return getPendingDraftCount();
 }
 
 export async function emitDraftSyncStatus(partial: Partial<DraftSyncStatus> = {}) {
-  const items = await read<QueuedDraft[]>('draftQueue').catch(() => []);
+  const items = await pending().catch(() => []);
   window.dispatchEvent(new CustomEvent<DraftSyncStatus>('draft-sync-status', { detail: {
     pendingCount: items.length, syncing: syncing.size > 0,
     lastError: items.find((item) => item.conflict)?.lastError, ...partial,

@@ -1,6 +1,8 @@
+import { participantFetch } from '@/lib/participant-fetch';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createClientEventId, recordTimestampEvent } from './timestamp-events';
 import { createIdempotencyKey } from './idempotency';
+import { loginScope } from './participant-fetch';
 
 type Context = { taskAssignmentId?: string; companyId?: string; sideTaskPlanId?: string | null };
 
@@ -46,7 +48,7 @@ type Queue = Record<string, Pending>;
 // Persist the original click, never a newly measured reaction time on retry.
 export function useAnswerQueue(base: string, code: string, participantId: string | undefined, segment: number,
   confirmed: (plan: string, answer: string, next?: string) => void) {
-  const scope = `side-pending:${code}:${participantId}:${segment}`;
+  const scope = `side-pending:${loginScope()}:${code}:${participantId}:${segment}`;
   const [pending, setPending] = useState<Queue>({});
   const [failed, setFailed] = useState<string[]>([]);
   const queue = useRef<Queue>({});
@@ -69,7 +71,7 @@ export function useAnswerQueue(base: string, code: string, participantId: string
         if (attempt) await new Promise(resolve => setTimeout(resolve, attempt * 750));
         if (queue.current[plan] !== entry) return;
         try {
-          const response = await fetch(`${base}/experiment/session/${code}/sidetask/${plan}/answer`, {
+          const response = await participantFetch(`${base}/experiment/session/${code}/sidetask/${plan}/answer`, {
             method: 'POST', keepalive: true, signal: AbortSignal.timeout(10000),
             headers: { 'Content-Type': 'application/json', 'Idempotency-Key': entry.key }, body: entry.body,
           });

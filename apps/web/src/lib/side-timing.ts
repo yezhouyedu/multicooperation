@@ -1,3 +1,4 @@
+import { participantFetch } from '@/lib/participant-fetch';
 import { useLayoutEffect, useRef } from 'react';
 
 type History = { firstViewedAt: string; viewCount: number; cumulativeViewDurationMs: number; storageUnavailable?: boolean };
@@ -10,7 +11,7 @@ export function useSideTiming(base: string, code: string, participant: string | 
     if (!plan || !participant) return;
     const key = `side-v2:${code}:${participant}:${plan}`;
     function report(eventType: string, data: History & { lastViewedAt: string; visitDurationMs?: number }) {
-      void fetch(`${base}/experiment/session/${code}/sidetask/${plan}/exposure`, {
+      void participantFetch(`${base}/experiment/session/${code}/sidetask/${plan}/exposure`, {
         method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ participantId: participant, eventType, payload: { reactionTimeVersion: 'item_v2', ...data } }),
       }).catch(() => {});

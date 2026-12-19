@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PRACTICE_OVERVIEW } from '@/content/practice-instructions';
@@ -101,7 +102,7 @@ export function PracticeTutorialOverlay({
     async (stepKey: string) => {
       if (localCompleted.includes(stepKey)) return;
       setLocalCompleted((prev) => [...prev, stepKey]);
-      await fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
+      await participantFetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -168,7 +169,7 @@ export function PracticeTutorialOverlay({
 
   useEffect(() => {
     if (completedSteps.length === 0) {
-      void fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
+      void participantFetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -228,7 +229,7 @@ export function PracticeTutorialOverlay({
             <button
               type="button"
               onClick={async () => {
-                await fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
+                await participantFetch(`${serverBaseUrl}/experiment/session/${sessionCode}/progress`, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({

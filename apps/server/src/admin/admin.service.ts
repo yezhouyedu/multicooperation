@@ -1,6 +1,7 @@
 import { AiLevel, ExperimentPhase, Prisma, QuestionnaireTemplate } from '@prisma/client';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { freezeSchedule } from '../experiment/side-schedule';
+import { admissionLock, admissionOptions, rotateQueue } from '../auth/admission';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'fs';
 import { basename, dirname, join, resolve } from 'path';
 import { PrismaService } from '../prisma/prisma.service';
@@ -152,11 +153,12 @@ export class AdminService {
   }
 
   async setParticipantsActive(isActive: boolean) {
-    const result = await this.prisma.participant.updateMany({
-      where: { phone: { not: null } },
-      data: { isActive },
-    });
-    return { ok: true, isActive, updated: result.count };
+    return this.prisma.$transaction(async tx=>{
+      await admissionLock(tx);
+      const ended=await rotateQueue(tx,isActive?'round_opened':'round_closed');
+      const result=await tx.participant.updateMany({where:{phone:{not:null}},data:{isActive}});
+      return {ok:true,isActive,updated:result.count,ended};
+    },admissionOptions);
   }
 
   async deleteParticipant(id: string) {
@@ -307,6 +309,7 @@ export class AdminService {
 
   async saveExperimentConfig(input: Parameters<AdminService['writeExperimentConfig']>[0]) {
     return this.prisma.$transaction(async tx => {
+      await admissionLock(tx);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('admin:experiment-config'))`;
       return this.writeExperimentConfig(input, tx);
     });
@@ -413,6 +416,7 @@ export class AdminService {
     const [segmentOneAiLevel, segmentTwoAiLevel, segmentThreeAiLevel] =
       this.normalizeAiLevels(input.segmentAiLevels);
     const activeExperimentMode = this.normalizeExperimentMode(input.activeExperimentMode);
+    if (current && current.activeExperimentMode!==activeExperimentMode) await rotateQueue(tx,'mode_changed');
     const experimentModeSettings = this.normalizeExperimentModeSettings(input.experimentModeSettings);
     const instructionBlocks = this.normalizeInstructionBlocks(input.instructionBlocks);
 
@@ -1221,6 +1225,7 @@ export class AdminService {
 
   async getSessions() {
     const sessions = await this.prisma.session.findMany({
+      where:{status:{notIn:['QUEUE_ENDED','WAITING']}},
       orderBy: { createdAt: 'desc' },
       include: {
         experimentRun: {

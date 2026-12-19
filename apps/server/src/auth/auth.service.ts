@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'crypto';
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import {
   AiLevel,
   ExperimentConfig,
@@ -12,7 +12,9 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { aiProfile } from '../ai/flash';
-import { challenge, FinanceSubmission, storeFinance } from './finance';
+import { challenge, FinanceSubmission, moveWaitingFinance, storeFinance } from './finance';
+import { admissionLock, admissionOptions, confirmation, currentQueue, endWait, newToken, queueState, tokenHash } from './admission';
+import type { Admission } from '@prisma/client';
 import { reviewVersion } from '../experiment/b-review';
 import { freezeSchedule } from '../experiment/side-schedule';
 import { ExperimentAuditService } from '../recording/experiment-audit.service';
@@ -137,163 +139,282 @@ export class AuthService {
       throw new ForbiddenException('本手机号对应的实验已终止，不能再次进入实验。如有疑问，请联系实验人员');
     }
 
-    const result = await this.prisma.$transaction(
-      async (tx) => {
-        // Pairing is a short global admission queue. READ COMMITTED takes a fresh
-        // snapshot after the lock; SERIALIZABLE waiters would retain a stale snapshot.
-        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('experiment-pairing-admission'))`;
-        const active = await tx.participant.findUnique({ where: { phone }, select: { id: true, isActive: true } });
-        if (!active?.isActive || active.id !== participant.id) throw new ForbiddenException('参与资格已变更');
-        const existingSession = await tx.session.findFirst({
-          where: {
-            status: {
-              in: [
-                SessionStatus.WAITING,
-                SessionStatus.MATCHED,
-                SessionStatus.IN_PROGRESS,
-                SessionStatus.COMPLETED,
-                SessionStatus.TERMINATED,
-              ],
-            },
-            pairings: {
-              some: {
-                OR: [{ participantAId: participant.id }, { participantBId: participant.id }],
-              },
+    const token = newToken();
+    const result = await this.prisma.$transaction(async (tx) => {
+      // Pairing is a short global admission queue. READ COMMITTED takes a fresh
+      // snapshot after the lock; SERIALIZABLE waiters would retain a stale snapshot.
+      await admissionLock(tx);
+      const active = await tx.participant.findUnique({ where: { phone }, select: { id: true, isActive: true } });
+      if (!active?.isActive || active.id !== participant.id) throw new ForbiddenException('参与资格已变更');
+      const { scope, active: queue, now } = await currentQueue(tx);
+      const existingSession = await tx.session.findFirst({
+        where: {
+          status: {
+            in: [
+              SessionStatus.WAITING,
+              SessionStatus.MATCHED,
+              SessionStatus.IN_PROGRESS,
+              SessionStatus.COMPLETED,
+              SessionStatus.TERMINATED,
+            ],
+          },
+          pairings: {
+            some: {
+              OR: [{ participantAId: participant.id }, { participantBId: participant.id }],
             },
           },
-          include: { pairings: true },
-          orderBy: { createdAt: 'desc' },
-        });
+        },
+        include: { pairings: true },
+        orderBy: { createdAt: 'desc' },
+      });
 
-        if (existingSession) {
-          if (existingSession.status === SessionStatus.TERMINATED) throw new ForbiddenException('本次实验已终止');
-          const pairing = existingSession.pairings[0] ?? null;
-          const role = pairing
-            ? this.resolveAssignedRole(
-                existingSession.status,
-                pairing.participantAId,
-                pairing.participantBId,
-                participant.id,
-              )
-            : null;
-          if (role) {
-            await tx.participant.update({ where: { id: participant.id }, data: { role } });
+      if (existingSession) {
+        if (existingSession.status === SessionStatus.TERMINATED) throw new ForbiddenException('本次实验已终止');
+        const where = { sessionId: existingSession.id, participantId: participant.id };
+        const prior = await tx.admission.findUnique({ where: { sessionId_participantId: where } });
+        if (existingSession.status === 'WAITING' && !queue.some((q) => q.id === prior?.id))
+          throw new ConflictException('旧等待已结束，请联系实验负责人');
+        if (prior) {
+          // A heartbeat racing with takeover wins if it renewed the lease first.
+          const renewed = await tx.admission.updateMany({
+            where: { id: prior.id, version: prior.version, lastSeenAt: { lte: new Date(+now - 30000) } },
+            data: { version: { increment: 1 }, tokenHash: tokenHash(token), lastSeenAt: now },
+          });
+          if (!renewed.count) {
+            await tx.admission.update({ where: { id: prior.id }, data: { blocked: { increment: 1 } } });
+            return { blocked: true };
           }
-          await tx.experimentEvent.create({
+        }
+        const access =
+          prior ??
+          (await tx.admission.create({
             data: {
-              sessionId: existingSession.id,
-              participantId: participant.id,
-              role,
-              eventType: 'participant_login',
-              payload: {
-                loginType: 'reconnect_existing_session',
-                sessionStatus: existingSession.status,
-              } as Prisma.InputJsonValue,
+              ...where,
+              reason: 'legacy_matched',
+              lastSeenAt: now,
+              tokenHash: tokenHash(token),
             },
-          });
-          return { sessionCode: existingSession.code, role };
+          }));
+        const pairing = existingSession.pairings[0] ?? null;
+        const role = pairing
+          ? this.resolveAssignedRole(
+              existingSession.status,
+              pairing.participantAId,
+              pairing.participantBId,
+              participant.id,
+            )
+          : null;
+        if (role) {
+          await tx.participant.update({ where: { id: participant.id }, data: { role } });
         }
-
-        const finance = await tx.financeConfig.findUnique({ where: { id: 'default' } });
-        if (finance?.enabled && !identity) {
-          return { identity: challenge(participant.id, { ...finance, fields: finance.fields as string[] }) };
-        }
-        const waitingSession = await tx.session.findFirst({
-          where: {
-            status: SessionStatus.WAITING,
-            pairings: { some: { participantAId: { not: null }, participantBId: null } },
-          },
-          include: { pairings: true },
-          orderBy: { createdAt: 'asc' },
-        });
-
-        if (!waitingSession) {
-          const session = await tx.session.create({
-            data: {
-              code: this.generateCode(),
-              status: SessionStatus.WAITING,
-              runtimePhase: RuntimePhase.INSTRUCTION,
-            },
-          });
-          await storeFinance(tx, participant.id, session.id, phone, identity);
-          await tx.pairing.create({ data: { sessionId: session.id, participantAId: participant.id } });
-          await tx.participant.update({ where: { id: participant.id }, data: { role: null } });
-          await tx.experimentEvent.create({
-            data: {
-              sessionId: session.id,
-              participantId: participant.id,
-              eventType: 'participant_login',
-              payload: { loginType: 'created_waiting_session' } as Prisma.InputJsonValue,
-            },
-          });
-          return { sessionCode: session.code, role: null };
-        }
-
-        const pairing = waitingSession.pairings[0];
-        if (!pairing || pairing.participantAId === null || pairing.participantBId !== null) {
-          throw new Prisma.PrismaClientKnownRequestError('Session already taken', {
-            code: 'P2034',
-            clientVersion: '',
-          });
-        }
-
-        await storeFinance(tx, participant.id, waitingSession.id, phone, identity);
-        const roleAssignmentSeed = this.generateSeed();
-        const existingParticipantId = pairing.participantAId;
-        const existingIsA = this.seedToBoolean(roleAssignmentSeed);
-        const participantAId = existingIsA ? existingParticipantId : participant.id;
-        const participantBId = existingIsA ? participant.id : existingParticipantId;
-        const roleAssignedAt = new Date();
-
-        await tx.pairing.update({
-          where: { id: pairing.id },
-          data: { participantAId, participantBId },
-        });
-        await tx.participant.update({ where: { id: participantAId }, data: { role: ParticipantRole.A } });
-        await tx.participant.update({ where: { id: participantBId }, data: { role: ParticipantRole.B } });
-        await tx.session.update({
-          where: { id: waitingSession.id },
-          data: { status: SessionStatus.MATCHED, runtimePhase: RuntimePhase.INSTRUCTION,
-            presence: { create: { data: { A: {}, B: {}, history: [] } } } },
-        });
-
-        await this.initializeSessionData(tx, waitingSession.id, {
-          roleAssignmentMethod: 'seeded_coin_flip_after_pairing',
-          roleAssignmentSeed,
-          roleAssignedAt,
-        });
-
         await tx.experimentEvent.create({
           data: {
-            sessionId: waitingSession.id,
+            sessionId: existingSession.id,
             participantId: participant.id,
-            role: participantAId === participant.id ? ParticipantRole.A : ParticipantRole.B,
+            role,
             eventType: 'participant_login',
-            payload: { loginType: 'joined_waiting_session' } as Prisma.InputJsonValue,
+            payload: {
+              loginType: 'reconnect_existing_session',
+              sessionStatus: existingSession.status,
+            } as Prisma.InputJsonValue,
           },
         });
-
-        // Do not acquire another pool connection while this transaction owns
-        // the admission lock; all waiters can already occupy the remaining pool.
-        await tx.experimentEvent.createMany({ data: [
-          { sessionId: waitingSession.id, participantId: participantAId, role: ParticipantRole.A, eventType: 'role_assigned', payload: { role: ParticipantRole.A, roleAssignmentSeed } },
-          { sessionId: waitingSession.id, participantId: participantBId, role: ParticipantRole.B, eventType: 'role_assigned', payload: { role: ParticipantRole.B, roleAssignmentSeed } },
-        ] });
-
         return {
-          sessionCode: waitingSession.code,
-          role: participantAId === participant.id ? ParticipantRole.A : ParticipantRole.B,
+          sessionCode: existingSession.code,
+          role,
+          admissionId: access.id,
+          version: prior ? prior.version + 1 : 1,
         };
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 30000, timeout: 30000 },
-    );
+      }
 
-    if (result.identity) return { ok: true, needsIdentity: true, identity: result.identity };
+      const finance = await tx.financeConfig.findUnique({ where: { id: 'default' } });
+      if (finance?.enabled && !identity) {
+        return { identity: challenge(participant.id, { ...finance, fields: finance.fields as string[] }) };
+      }
+      const last = await tx.admission.findFirst({
+        where: { participantId: participant.id, enteredAt: { not: null } },
+        orderBy: { enteredAt: 'desc' },
+      });
+      const entry = {
+        ...scope,
+        participantId: participant.id,
+        enteredAt: now,
+        lastSeenAt: now,
+        confirmAt: confirmation(now),
+        attempts: (last?.attempts ?? 0) + 1,
+        expirations: last?.expirations ?? 0,
+        tokenHash: tokenHash(token),
+      };
+      const waiting = queue.find((row) => queueState(row, Date.now()) === 'online');
+
+      if (!waiting) {
+        const session = await tx.session.create({
+          data: {
+            code: this.generateCode(),
+            status: SessionStatus.WAITING,
+            runtimePhase: RuntimePhase.INSTRUCTION,
+          },
+        });
+        await storeFinance(tx, participant.id, session.id, phone, identity);
+        await tx.pairing.create({ data: { sessionId: session.id, participantAId: participant.id } });
+        await tx.participant.update({ where: { id: participant.id }, data: { role: null } });
+        await tx.experimentEvent.create({
+          data: {
+            sessionId: session.id,
+            participantId: participant.id,
+            eventType: 'participant_login',
+            payload: { loginType: 'created_waiting_session' } as Prisma.InputJsonValue,
+          },
+        });
+        const access = await tx.admission.create({ data: { ...entry, sessionId: session.id } });
+        return { sessionCode: session.code, role: null, admissionId: access.id, version: 1 };
+      }
+
+      await storeFinance(tx, participant.id, waiting.sessionId, phone, identity);
+      const access = await tx.admission.create({ data: { ...entry, sessionId: waiting.sessionId } });
+      return this.pair(tx, waiting, access);
+    }, admissionOptions);
+
+    if ('blocked' in result)
+      throw new ConflictException('该账号已在其他页面或设备使用。如原页面已关闭，请等待30秒后重试。');
+    if ('identity' in result) return { ok: true, needsIdentity: true, identity: result.identity };
+    return { ok: true, participantId: participant.id, ...result, token };
+  }
+
+  async wait(id: string, token: string, action: string) {
+    return this.prisma.$transaction(async (tx) => {
+      await admissionLock(tx);
+      const { active, now } = await currentQueue(tx);
+      const row = await tx.admission.findUnique({
+        where: { id },
+        include: { session: { select: { code: true } } },
+      });
+      if (!row || !token || row.tokenHash !== tokenHash(token)) throw new UnauthorizedException('登录已失效');
+      if (row.reason) return { state: row.reason, sessionCode: row.session.code };
+      if (action === 'cancel') {
+        await endWait(tx, row, 'cancelled', now);
+        return { state: 'cancelled' };
+      }
+      const self = await tx.admission.update({
+        where: { id },
+        data: {
+          lastSeenAt: now,
+          ...(action === 'confirm' && +now >= +(row.confirmAt ?? 0) ? { confirmAt: confirmation(now) } : {}),
+        },
+      });
+      const state = queueState(self, +now);
+      const peer = active.find((q) => q.id !== id && queueState(q, Date.now()) === 'online');
+      if (state === 'online' && peer) {
+        const matched = await this.pair(tx, peer, self);
+        return { state: 'matched', sessionCode: matched.sessionCode };
+      }
+      return { state, now: +now, enteredAt: +self.enteredAt!, confirmAt: +self.confirmAt! };
+    }, admissionOptions);
+  }
+
+  private async pair(tx: Prisma.TransactionClient, waiting: Admission, incoming: Admission) {
+    const participant = { id: incoming.participantId };
+    const waitingSession = await tx.session.findUniqueOrThrow({
+      where: { id: waiting.sessionId },
+      include: { pairings: true },
+    });
+    const pairing = waitingSession.pairings[0];
+    if (
+      !pairing ||
+      pairing.participantAId === null ||
+      pairing.participantBId !== null ||
+      waitingSession.status !== 'WAITING' ||
+      pairing.participantAId !== waiting.participantId ||
+      participant.id === waiting.participantId
+    ) {
+      throw new Prisma.PrismaClientKnownRequestError('Session already taken', {
+        code: 'P2034',
+        clientVersion: '',
+      });
+    }
+
+    const at = new Date();
+    if ([waiting, incoming].some((row) => queueState(row, +at) !== 'online'))
+      throw new ConflictException('队列状态已变化，请重试');
+    if (incoming.sessionId !== waiting.sessionId) {
+      await moveWaitingFinance(tx, participant.id, incoming.sessionId, waiting.sessionId);
+      await tx.session.update({
+        where: { id: incoming.sessionId, status: 'WAITING' },
+        data: { status: 'QUEUE_ENDED' },
+      });
+    }
+    await tx.admission.updateMany({
+      where: { id: { in: [waiting.id, incoming.id] } },
+      data: {
+        sessionId: waiting.sessionId,
+        endedAt: at,
+        reason: 'matched',
+      },
+    });
+    const roleAssignmentSeed = this.generateSeed();
+    const existingParticipantId = pairing.participantAId;
+    const existingIsA = this.seedToBoolean(roleAssignmentSeed);
+    const participantAId = existingIsA ? existingParticipantId : participant.id;
+    const participantBId = existingIsA ? participant.id : existingParticipantId;
+    const roleAssignedAt = new Date();
+
+    await tx.pairing.update({
+      where: { id: pairing.id },
+      data: { participantAId, participantBId },
+    });
+    await tx.participant.update({ where: { id: participantAId }, data: { role: ParticipantRole.A } });
+    await tx.participant.update({ where: { id: participantBId }, data: { role: ParticipantRole.B } });
+    await tx.session.update({
+      where: { id: waitingSession.id },
+      data: {
+        status: SessionStatus.MATCHED,
+        runtimePhase: RuntimePhase.INSTRUCTION,
+        presence: { create: { data: { A: {}, B: {}, history: [] } } },
+      },
+    });
+
+    await this.initializeSessionData(tx, waitingSession.id, {
+      roleAssignmentMethod: 'seeded_coin_flip_after_pairing',
+      roleAssignmentSeed,
+      roleAssignedAt,
+    });
+
+    await tx.experimentEvent.create({
+      data: {
+        sessionId: waitingSession.id,
+        participantId: participant.id,
+        role: participantAId === participant.id ? ParticipantRole.A : ParticipantRole.B,
+        eventType: 'participant_login',
+        payload: { loginType: 'joined_waiting_session' } as Prisma.InputJsonValue,
+      },
+    });
+
+    // Do not acquire another pool connection while this transaction owns
+    // the admission lock; all waiters can already occupy the remaining pool.
+    await tx.experimentEvent.createMany({
+      data: [
+        {
+          sessionId: waitingSession.id,
+          participantId: participantAId,
+          role: ParticipantRole.A,
+          eventType: 'role_assigned',
+          payload: { role: ParticipantRole.A, roleAssignmentSeed },
+        },
+        {
+          sessionId: waitingSession.id,
+          participantId: participantBId,
+          role: ParticipantRole.B,
+          eventType: 'role_assigned',
+          payload: { role: ParticipantRole.B, roleAssignmentSeed },
+        },
+      ],
+    });
+
     return {
-      ok: true,
-      participantId: participant.id,
-      role: result.role,
-      sessionCode: result.sessionCode,
+      admissionId: incoming.id,
+      version: incoming.version,
+      sessionCode: waitingSession.code,
+      role: participantAId === participant.id ? ParticipantRole.A : ParticipantRole.B,
     };
   }
 

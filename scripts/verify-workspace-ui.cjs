@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
 
-module.exports = async ({ db, browser, web, session, a, b }) => {
+module.exports = async ({ db, browser, web, session, a, b, storage }) => {
   const output = path.resolve(__dirname, '../output/playwright/workspace-1219');
   fs.mkdirSync(output, { recursive: true });
   const sessionId = session.id;
@@ -23,11 +23,12 @@ module.exports = async ({ db, browser, web, session, a, b }) => {
     page.setDefaultTimeout(8000);
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(web+'/login');
-    await page.evaluate(({role,id,code})=>{
+    await page.evaluate(({role,id,code,credentials})=>{
+      Object.assign(sessionStorage,credentials);
       sessionStorage.setItem('exp_participant_id',id);
       sessionStorage.setItem('exp_role',role);
       sessionStorage.setItem('exp_session_code',code);
-    },{role,id,code:session.code});
+    },{role,id,code:session.code,credentials:storage(id)});
     pages.push({role,page});
   }
   const legacy = process.argv.includes('--before');

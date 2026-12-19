@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { ATaskEditor } from '@/components/a-task-editor';
 import { BTaskEditor } from '@/components/b-task-editor';
@@ -72,7 +73,7 @@ export default function TaskPreviewInstructionPage() {
     setSessionCode(nextCode);
     setParticipantId(nextParticipantId);
 
-    void fetch(`${serverBaseUrl}/experiment/session/${nextCode}/progress`, {
+    void participantFetch(`${serverBaseUrl}/experiment/session/${nextCode}/progress`, {
       method: 'POST',
       headers: idempotencyHeaders(`progress:${nextCode}:${nextRole}:instruction_task_preview_viewed`, {
         'Content-Type': 'application/json',
@@ -130,7 +131,7 @@ export default function TaskPreviewInstructionPage() {
     if (!canContinue || !sessionCode || !participantId) return;
     setSubmitting(true);
     try {
-      const response = await fetch(`${serverBaseUrl}/experiment/session/${sessionCode}/ready-practice`, {
+      const response = await participantFetch(`${serverBaseUrl}/experiment/session/${sessionCode}/ready-practice`, {
         method: 'POST',
         headers: idempotencyHeaders(`ready-practice:${sessionCode}:${participantId}`, {
           'Content-Type': 'application/json',

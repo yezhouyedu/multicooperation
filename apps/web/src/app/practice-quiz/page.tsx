@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { SessionTopbar } from '@/components/session-topbar';
 import { idempotencyHeaders } from '@/lib/idempotency';
@@ -56,7 +57,7 @@ export default function PracticeQuizPage() {
     if (!bootstrap || !canSubmit) return;
     setSubmitting(true);
     try {
-      const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/practice-quiz`, {
+      const response = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/practice-quiz`, {
         method: 'POST',
         headers: idempotencyHeaders(`practice-quiz:${bootstrap.sessionCode}:${bootstrap.participantId}`, {
           'Content-Type': 'application/json',

@@ -10,7 +10,10 @@ describe('ExperimentConditionAssignmentService experiment run lifecycle', () => 
         update: jest.fn(),
         delete: jest.fn(),
       },
-      experimentConfig: { update: jest.fn() },
+      $executeRaw: jest.fn(),
+      queueRound:{findUniqueOrThrow:jest.fn().mockResolvedValue({number:1}),update:jest.fn()},
+      admission:{findMany:jest.fn().mockResolvedValue([])},
+      experimentConfig: { update: jest.fn(), findUnique:jest.fn() },
       session: { count: jest.fn() },
     };
     const prisma = {

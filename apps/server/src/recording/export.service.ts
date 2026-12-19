@@ -1,3 +1,4 @@
+import { admissionVariables } from '../auth/admission';
 import { sideTiming } from './side-timing';
 import type { Presence } from '../experiment/presence';
 import { AiService } from '../ai/ai.service';
@@ -155,7 +156,7 @@ export class ExportService {
       const counts = await analysis.write(outputDir);
       await this.storage.writeJson(join(outputDir, 'manifest.json'), {
         schemaVersion: 2,
-        analysis: { schemaVersion: 6, counts, dictionary: 'analysis/字段字典.md' },
+        analysis: { schemaVersion: 7, counts, dictionary: 'analysis/字段字典.md' },
         aiConfigs: await this.archivePrompts(outputDir, sessions),
         exportId,
         exportedAt: startedAt.toISOString(),
@@ -209,13 +210,15 @@ export class ExportService {
     const where: Prisma.SessionWhereInput = {};
     if (scope.sessionCodes?.length)
       where.code = { in: scope.sessionCodes.map((code) => code.toUpperCase()) };
-    if (!scope.includeIncompleteSessions) where.status = 'COMPLETED';
+    where.status = scope.includeIncompleteSessions ? {notIn:['WAITING','QUEUE_ENDED']} : 'COMPLETED';
 
     return this.prisma.session.findMany({
       where,
       orderBy: { createdAt: 'asc' },
       include: {
         presence: true,
+        admissions:{select:{participantId:true,round:true,enteredAt:true,endedAt:true,reason:true,attempts:true,
+          expirations:true,version:true,blocked:true,rejected:true}},
         pairings: {
           include: {
             participantA: {
@@ -1282,7 +1285,8 @@ export class ExportService {
     const quiz = session.questionnaireAnswers.filter(row => row.participantId === participantId && row.phase === 'PRACTICE')
       .map(row => this.parseObject(row.answers).passed);
     return {
-      schemaVersion: 6,
+      schemaVersion: 7,
+      admission: admissionVariables(session.admissions?.find(r=>r.participantId===participantId)),
       presence: this.presenceVariables(session, participantId, role),
       ...formal,
       byPhase: { FORMAL: formal, PRACTICE: summarize('PRACTICE'), ALL: summarize('ALL') },
@@ -1396,7 +1400,7 @@ export class ExportService {
     const flag = (code: string, detail: string, reference?: string) =>
       tables.add('quality', { ...base, flag: code, detail, reference });
     tables.add('participants', {
-      ...base, ...v.treatments, ...v.ai, ...v.mainline, ...v.sideTask, ...v.timing, ...v.presence,
+      ...base, ...v.treatments, ...v.ai, ...v.mainline, ...v.sideTask, ...v.timing, ...v.presence, ...v.admission,
       ...v.questionnaire, phone: participant.phone, partnerParticipantId, qualityFlags: v.qualityFlags,
     });
     for (const code of v.qualityFlags) flag(code, '见 variables.json.qualityFlags 与 online_integrity.json');

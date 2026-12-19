@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { AiChatPanel } from '@/components/ai-chat-panel';
 import { BTaskEditor } from '@/components/b-task-editor';
@@ -125,7 +126,7 @@ export default function WorkspaceBPage() {
 
   async function openDiligenceInfo() {
     if (!bootstrap || !runtime?.currentTask || !runtime.aInfoUnlocked) return;
-    const res = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/view-a-info`, {
+    const res = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/view-a-info`, {
       method: 'POST',
       headers: idempotencyHeaders(`view-a-info:${bootstrap.sessionCode}:${runtime.currentTask.id}`, { 'X-Participant-Id': bootstrap.participantId }),
     });
@@ -136,7 +137,7 @@ export default function WorkspaceBPage() {
 
   async function openAMaterials() {
     if (!bootstrap || !runtime?.currentTask || !runtime.aInfoUnlocked) return;
-    await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/view-a-materials`, {
+    await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/tasks/${runtime.currentTask.id}/view-a-materials`, {
       method: 'POST',
       headers: idempotencyHeaders(`view-a-materials:${bootstrap.sessionCode}:${runtime.currentTask.id}`, { 'X-Participant-Id': bootstrap.participantId }),
     });
@@ -181,7 +182,7 @@ export default function WorkspaceBPage() {
     const key = `ai_upgrade_notice_seen:${bootstrap.sessionCode}:${runtime.segmentIndex}:${runtime.assignedRole}`;
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key, '1');
-    void fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/progress`, {
+    void participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/progress`, {
       method: 'POST',
       headers: idempotencyHeaders(`progress:${bootstrap.sessionCode}:${runtime.assignedRole}:ai_upgrade_notice_seen:${runtime.segmentIndex}`, {
         'Content-Type': 'application/json',

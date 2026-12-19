@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { ClipboardEvent, KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from 'react';
 import imageCompression from 'browser-image-compression';
@@ -459,7 +460,7 @@ export function AiChatPanel({
         if (contextType === 'main' && companyId) {
           params.set('companyId', companyId);
         }
-        const res = await fetch(`${serverBaseUrl}/ai/history?${params.toString()}`, { cache: 'no-store' });
+        const res = await participantFetch(`${serverBaseUrl}/ai/history?${params.toString()}`, { cache: 'no-store' });
         const data = (await res.json()) as { ok: boolean; messages: Message[] };
         if (!stale && !abortRef.current) setMessages((data.messages ?? []).map((message) => ({ ...message, attachments: message.attachments?.map((url) => url.startsWith('/ai/attachment?') ? `${serverBaseUrl}${url}` : url) })));
       } catch {
@@ -536,7 +537,7 @@ export function AiChatPanel({
         if (right <= left || bottom <= top ||
             !last.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))) return later();
         const now = performance.now();
-        const report = () => fetch(`${serverBaseUrl}/ai/first-visible`, {
+        const report = () => participantFetch(`${serverBaseUrl}/ai/first-visible`, {
           method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ requestId, sessionCode, participantId,
             firstVisibleLatencyMs: Math.round(now - sent), renderLatencyMs: Math.round(now - received) }),
@@ -619,7 +620,7 @@ export function AiChatPanel({
     abortRef.current = controller;
 
     try {
-      const response = await fetch(`${serverBaseUrl}/ai/chat-stream`, {
+      const response = await participantFetch(`${serverBaseUrl}/ai/chat-stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,

@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { useSessionRuntime } from '@/lib/session-runtime';
 import { guide } from '@/content/meeting-1213';
@@ -67,7 +68,7 @@ export default function InstructionPage() {
     setSessionCode(nextCode);
     setParticipantId(nextParticipantId);
 
-    void fetch(`${serverBaseUrl}/experiment/session/${nextCode}/progress`, {
+    void participantFetch(`${serverBaseUrl}/experiment/session/${nextCode}/progress`, {
       method: 'POST',
       headers: idempotencyHeaders(`progress:${nextCode}:${nextRole}:instruction_viewed`, {
         'Content-Type': 'application/json',

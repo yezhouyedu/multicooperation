@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { QuestionnaireForm, type QuestionnaireAnswers } from '@/components/questionnaire-form';
 import { idempotencyHeaders } from '@/lib/idempotency';
@@ -32,7 +33,7 @@ export default function ExperimentEndPage() {
     const code = bootstrap?.sessionCode ?? sessionStorage.getItem('exp_session_code');
     const role = bootstrap?.role ?? sessionStorage.getItem('exp_role');
     if (code && role) {
-      void fetch(`${serverBaseUrl}/experiment/session/${code}/progress`, {
+      void participantFetch(`${serverBaseUrl}/experiment/session/${code}/progress`, {
         method: 'POST',
         headers: idempotencyHeaders(`progress:${code}:${role}:experiment_completed`, {
           'Content-Type': 'application/json',
@@ -46,7 +47,7 @@ export default function ExperimentEndPage() {
     if (!bootstrap) return;
     setSubmitting(true);
     try {
-      const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/questionnaire`, {
+      const response = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/questionnaire`, {
         method: 'POST',
         headers: idempotencyHeaders(`questionnaire:${bootstrap.sessionCode}:${bootstrap.participantId}:${questionnaire?.segmentIndex}`, {
           'Content-Type': 'application/json',
@@ -64,7 +65,7 @@ export default function ExperimentEndPage() {
     if (!bootstrap) return;
     setConfirmingPayment(true);
     try {
-      const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/progress`, {
+      const response = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/progress`, {
         method: 'POST',
         headers: idempotencyHeaders(`progress:${bootstrap.sessionCode}:${bootstrap.role}:payment_phone_confirmed`, {
           'Content-Type': 'application/json',

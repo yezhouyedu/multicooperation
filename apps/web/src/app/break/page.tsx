@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { QuestionnaireForm, type QuestionnaireAnswers } from '@/components/questionnaire-form';
 import { SessionTopbar } from '@/components/session-topbar';
@@ -52,7 +53,7 @@ export default function BreakPage() {
     if (!bootstrap) return;
     setSubmitting(true);
     try {
-      const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/questionnaire`, {
+      const response = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/questionnaire`, {
         method: 'POST',
         headers: idempotencyHeaders(
           `questionnaire:${bootstrap.sessionCode}:${bootstrap.participantId}:${runtime?.questionnaireTemplate?.segmentIndex ?? 'break'}`,

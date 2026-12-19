@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { AFeedbackNotification } from '@/components/a-feedback-notification';
 import { AiChatPanel } from '@/components/ai-chat-panel';
@@ -78,7 +79,7 @@ export default function WorkspaceAPage() {
     const key = `ai_upgrade_notice_seen:${bootstrap.sessionCode}:${runtime.segmentIndex}:${runtime.assignedRole}`;
     if (sessionStorage.getItem(key)) return;
     sessionStorage.setItem(key, '1');
-    void fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/progress`, {
+    void participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/progress`, {
       method: 'POST',
       headers: idempotencyHeaders(`progress:${bootstrap.sessionCode}:${runtime.assignedRole}:ai_upgrade_notice_seen:${runtime.segmentIndex}`, {
         'Content-Type': 'application/json',

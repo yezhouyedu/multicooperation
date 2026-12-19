@@ -2,7 +2,8 @@ import { Body, CanActivate, ConflictException, Controller, ExecutionContext, Get
 import type { Request } from 'express';
 import { AdminAuthGuard } from '../admin/admin-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
-import { monitor, updatePresence } from './presence';
+import { monitor, personDetail, queueOverview, updatePresence } from './presence';
+import { stopWaiting } from '../auth/admission';
 
 @Injectable()
 export class PreFormalGuard implements CanActivate {
@@ -20,6 +21,20 @@ export class PreFormalGuard implements CanActivate {
 @Controller()
 export class PresenceController {
   constructor(private readonly db: PrismaService) {}
+
+  @Get('admin/queue')
+  @UseGuards(AdminAuthGuard)
+  queue() { return queueOverview(this.db); }
+
+  @Post('admin/queue/end')
+  @UseGuards(AdminAuthGuard)
+  endQueue(@Body() body: Parameters<typeof stopWaiting>[1]) { return stopWaiting(this.db,body); }
+
+  @Get('admin/monitor/:code/person/:role')
+  @UseGuards(AdminAuthGuard)
+  detail(@Param('code') code:string,@Param('role') role:string) {
+    return personDetail(this.db,code.toUpperCase(),role);
+  }
 
   @Get('admin/monitor')
   @UseGuards(AdminAuthGuard)

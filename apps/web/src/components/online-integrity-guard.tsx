@@ -1,4 +1,5 @@
 'use client';
+import { participantFetch } from '@/lib/participant-fetch';
 
 import { idempotencyHeaders } from '@/lib/idempotency';
 import type { RuntimeState, SessionBootstrap } from '@/lib/session-runtime';
@@ -48,7 +49,7 @@ export function OnlineIntegrityGuard({ bootstrap, runtime }: Props) {
 
   const postEvent = useCallback(async (eventType: string, payload: Record<string, unknown> = {}, intervalId?: string) => {
     if (!bootstrap) return null;
-    const response = await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/integrity/event`, {
+    const response = await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/integrity/event`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       keepalive: true,
@@ -105,7 +106,7 @@ export function OnlineIntegrityGuard({ bootstrap, runtime }: Props) {
     }
 
     const heartbeat = () => {
-      void fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/integrity/heartbeat`, {
+      void participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/integrity/heartbeat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         keepalive: true,
@@ -228,7 +229,7 @@ export function OnlineIntegrityGuard({ bootstrap, runtime }: Props) {
     document.addEventListener('paste', onPaste);
 
     const onBeforeUnload = () => {
-      const blob = new Blob([JSON.stringify({ participantId: bootstrap.participantId, clientTime: new Date().toISOString(), lastValidActivityAt: new Date(lastActivityRef.current).toISOString() })], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify({ participantId: bootstrap.participantId, loginToken:sessionStorage.exp_login_token, clientTime: new Date().toISOString(), lastValidActivityAt: new Date(lastActivityRef.current).toISOString() })], { type: 'application/json' });
       navigator.sendBeacon?.(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/integrity/heartbeat`, blob);
     };
     window.addEventListener('beforeunload', onBeforeUnload);
@@ -282,7 +283,7 @@ export function OnlineIntegrityGuard({ bootstrap, runtime }: Props) {
   async function quitExperiment() {
     if (!bootstrap) return;
     setQuitting(true);
-    await fetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/integrity/quit`, {
+    await participantFetch(`${serverBaseUrl}/experiment/session/${bootstrap.sessionCode}/integrity/quit`, {
       method: 'POST',
       headers: idempotencyHeaders(`formal-quit:${bootstrap.sessionCode}:${bootstrap.participantId}`, { 'Content-Type': 'application/json' }),
       body: JSON.stringify({ participantId: bootstrap.participantId, reason: 'participant_confirmed_quit' }),

@@ -63,6 +63,11 @@ export const schema = {
     hasAnyParticipantFormalDropout: '任一人正式退出', requiresPlatformReview: '平台中断需复核',
   }),
   participants: table('02_参与者信息', participantKey, {
+    queueRound:'登录开放轮次，非实验局', queueEnteredAt:'本次入队', queueMatchedAt:'本次配对',
+    queueWaitSeconds:'成功轮次从入队到匹配的自然秒数，含短暂失联', queueAttemptCount:'本账号累计排队次数，含本次',
+    queueExpiredCount:'此前失联或未确认失效次数，不含取消与管理员结束', queueEndReason:'本次配对结果 matched；未成组见后台',
+    duplicateLoginBlockedCount:'本次入队以来在线重复登录拦截请求数', reloginCount:'成功恢复登录次数，不含刷新',
+    staleWriteRejectedCount:'旧或无效凭证写请求拒绝次数，含重试和心跳；非违规判定',
     excludeTeamForExit: '整组退出排除标记，同01', formalStartedAt: '第一工作段实际开始时间',
     preFormalDisconnected: '首次工作前曾失联，首次连接前不计', preFormalDisconnectCount: '正式前失联次数',
     preFormalDisconnectSeconds: '超过30秒宽限部分累计到重连或观察截止', preFormalDisconnectOpen: '截止时仍断联',
@@ -196,7 +201,7 @@ export class ResearchTables {
     const dir = join(root, 'analysis');
     await mkdir(dir, { recursive: true });
     const counts: Record<string, number> = {};
-    const dictionary = ['# 科研分析表 v6', '', '先按01的excludeTeamForExit排除整组，再查11复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除连接与等待、08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
+    const dictionary = ['# 科研分析表 v7', '', '先按01的excludeTeamForExit排除整组，再查11复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除排队、登录、连接与等待、08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
     for (const [id, { name, fields, key }] of Object.entries(schema)) {
       const lines = this.data.get(id as keyof typeof schema)?.lines ?? [];
       counts[name] = lines.length;
