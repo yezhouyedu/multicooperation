@@ -1,8 +1,8 @@
-> 第十三次会议｜本地已实现并完成隔离库全流程验收，尚未部署生产（待新版测试题与正式后问卷合入后统一上线）。范围与限制见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
+# A_B_WORKBENCH_UI.md
+
+> 第十三次会议｜2026-12-31 生产已部署 `a680d2c`。开场前在 Admin 新建并激活 v2 实验局；旧局按快照解释。 [上线回执](../../docs/plans/2026-12-31-meeting13-overhaul/implementation.md)。
 
 按冻结版本取 48A/C 或 48B/D。A 去备注意愿单选。B 删除综合判断，重要项不超过 20 字。六栏独立区分 0 与未答；同向材料 1 跨栏自动移除，不补 0，不增提示。测试及信息开放前仅禁用 A 来源四栏；第五节用“A 的材料”。保持三栏、分隔条和缩放。
-
-﻿# A_B_WORKBENCH_UI.md
 
 > 状态：2026-07-01 当前工作台规格
 > 位置：`02_specs/01_frontend/A_B_WORKBENCH_UI.md`

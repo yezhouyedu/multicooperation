@@ -1,9 +1,8 @@
 # Multi Cooperation
 
-> Meeting 13: local implementation only. No production deployment. The revised quiz and post-study survey must be integrated before rollout.
+> Deployed on 2026-12-31 at `a680d2c`. The active run was still v1 with admission closed. Create and activate a v2 run in Admin before opening admission. Renew TLS before 2027-01-15. [Release checks](docs/plans/2026-12-31-meeting13-overhaul/implementation.md).
 
-New runs freeze the experimental design, the delivery plan and the reminder rules. Earlier runs retain their original assignments and scoring. See docs/plans/2026-12-31-meeting13-overhaul/implementation.md for local checks and limitations.
-
+New runs freeze the experimental design, the delivery plan and the reminder rules. Earlier runs retain their original assignments and scoring.
 
 > English | [中文](README.md)
 
@@ -25,15 +24,15 @@ The production participant interface uses only “role A/B” and “Task 1/Task
 
 | Paper condition | Code | AI | Task 2 reminder | Narrative |
 |---:|---|---|---|---|
-| 1 | A0 | None | continuous | neutral information |
-| 2 | A1 | BASIC | continuous | neutral information |
-| 3 | A2 | ADVANCED | continuous | neutral information |
-| 4 | A7 | None | batch | neutral information |
-| 5 | A3 | BASIC | batch | neutral information |
-| 6 | A8 | None | continuous | cooperation narrative |
-| 7 | A4 | BASIC | continuous | cooperation narrative |
-| 8 | A6 | ADVANCED | batch | neutral information |
-| 9 | A5 | ADVANCED | continuous | cooperation narrative |
+| 1 | A0 | None | frequent | neutral information |
+| 2 | A1 | BASIC | frequent | neutral information |
+| 3 | A2 | ADVANCED | frequent | neutral information |
+| 4 | A7 | None | protected | neutral information |
+| 5 | A3 | BASIC | protected | neutral information |
+| 6 | A8 | None | frequent | cooperation narrative |
+| 7 | A4 | BASIC | frequent | cooperation narrative |
+| 8 | A6 | ADVANCED | protected | neutral information |
+| 9 | A5 | ADVANCED | frequent | cooperation narrative |
 
 Each nine-session block contains every condition once. Claimed slots are never recycled after withdrawal or cancellation. A0, A7, and A8 have no participant-facing AI and the server rejects AI requests for those sessions.
 
@@ -41,8 +40,8 @@ Each nine-session block contains every condition once. Claimed slots are never r
 
 - SSE-backed runtime and synchronized stage transitions.
 - Role-specific materials, structured Task 1 forms, and BASIC/ADVANCED AI panels.
-- A shared 900-item Task 2 bank with continuous or batch reminders.
-- V0.4 pre-segment instruction randomization and V3.0 questionnaires.
+- A shared 900-item Task 2 bank with high-frequency reminders or attention protection.
+- Timed pre-segment reading and the V3.2 post-study survey.
 - Fullscreen gating, all off-screen intervals, a strict greater-than-two-second violation threshold, 120+20 second inactivity handling, heartbeats, disconnects, and role-specific dropout closure.
 - Structured database records plus participant-scoped export packages containing content, AI, Task 2, questionnaires, timestamps, online-integrity data, feedback send context, and company-level foreground exposure to A's original materials.
 - Admin management for formal runs, A0-A8 blocks, timing, online-integrity parameters, materials, questionnaires, Task 2 imports, and exports.
@@ -98,7 +97,7 @@ Use [deployment commands](02_specs/05_server_deploy/命令运行清单.md), the 
 
 ## Current status
 
-The implementation, HTTPS deployment, nine-condition randomization, V3.0 questionnaires, V0.4 instruction plan, and online-integrity state machine are live. A complete two-participant, three-segment rehearsal, backup restoration drill, export review, and closure of public fallback ports remain formal-launch checks.
+The implementation, HTTPS deployment, nine-condition randomization, timed reading and the V3.2 survey, and online-integrity state machine are live. A complete two-participant, three-segment rehearsal, backup restoration drill, export review, and closure of public fallback ports remain formal-launch checks.
 
 ## License
 

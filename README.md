@@ -1,15 +1,16 @@
 # Multi Cooperation
 
-> 第十三次会议｜本地已实现并完成隔离库全流程验收，尚未部署生产（待新版测试题与正式后问卷合入后统一上线）。范围与限制见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
+> 第十三次会议｜2026-12-31 生产已部署 `a680d2c`。开场前在 Admin 新建并激活 v2 实验局；旧局按快照解释。 [上线回执](docs/plans/2026-12-31-meeting13-overhaul/implementation.md)。
 
-第十三次会议方案、代码及验收证据见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。新局按版本冻结处理条件；旧局保持历史任务、计分和导出口径。
+生产仍为 v1，登录开放 0 人。开场核 900 题和卷哈希，证书在 2027-01-15 前续签。生产 Admin 的 8 道测试题禁止回填。
 
+v2 每段 60 题，论文条件 1–3 高频、4–9 保护。新局按版本冻结处理条件；旧局保持历史任务、计分和导出口径。
 
-2026-12-19：等待队列按轮次隔离，旧登录失效后才允许恢复。现场用 Admin → Session 概览 → 实验现场管理等待，按场次或手机尾号查 A/B 详情，不要代登录。分析按 [数据库文件夹手册 v7](02_specs/04_pre_deploy/数据库文件夹手册.md) 核整组退出、完成度、异常和表 02 排队与登录记录。测试轮退出入口已并入状态栏，B 表新增信息点可整行点击。
+2026-12-19：等待队列按轮次隔离，旧登录失效后才允许恢复。现场用 Admin → Session 概览 → 实验现场管理等待，按场次或手机尾号查 A/B 详情，不要代登录。分析按 [数据库文件夹手册](02_specs/04_pre_deploy/数据库文件夹手册.md) 核整组退出、完成度、异常和表 02 排队与登录记录。测试轮退出入口已并入状态栏，B 表新增信息点可整行点击。
 
-2026-12-18：新配对排程 `formal40_v2`，20 分钟内排满 40 题；B 交接六行，问卷区分四种状态。更新本地环境先重新生成 Prisma 客户端并应用迁移，勿沿用旧 45 秒默认值。
+2026-12-18（旧局）：当时新配对排程 `formal40_v2`，20 分钟内排满 40 题；B 交接六行，问卷区分四种状态。更新本地环境先重新生成 Prisma 客户端并应用迁移，勿沿用旧 45 秒默认值。
 
-2026-12-16 科研导出：Admin 选中场次后下载同一 ZIP。先读 `analysis/分析入门.md` 和 `字段字典.md`，11 张分析表与原始 JSON 一同交付；核实批次、配对、表 11 后再分析。[数据库文件夹手册](02_specs/04_pre_deploy/数据库文件夹手册.md) 为当前口径。
+科研导出 v8：Admin 选中场次后下载同一 ZIP。先读 `analysis/分析入门.md` 和 `字段字典.md`，12 张分析表与原始 JSON 一同交付；核实批次、配对、表 11 和表 12 后再分析。[数据库文件夹手册](02_specs/04_pre_deploy/数据库文件夹手册.md) 为当前口径。
 
 > [English](README.en.md) | 中文
 
@@ -29,7 +30,7 @@
 - **草稿/快照/恢复系统**：跨工作段内容冻结与自动恢复
 - **稳定性与容量验收**：草稿版本防覆盖/本地补传、AI总超时取消、平台恢复审计；2026-10-28真实生产60账号/30组完整三段及数据导出验收通过，材料集中加载仍有慢请求。实测范围及限制见[容量报告](02_specs/06_resilience/CAPACITY_20261028.md)。
 - **AI 上下文系统**：无 AI / BASIC / ADVANCED 三类正式条件；任务1按公司连续、任务2按工作段隔离，使用最近N条历史；高级AI追问保留已经发送的图片。BASIC不显示相机，ADVANCED的任务1/任务2均使用站内截图或粘贴图片，不打开本地文件选择器
-- **任务2系统**：900 题题库、continuous/batch 提醒频率、neutral_info/coop_narrative 叙事组别
+- **任务2系统**：900 题题库、高频提醒与注意力保护、neutral_info/coop_narrative 叙事组别
 - **admin 管理后台**：手动/正式模式、实验局创建与暂停续领、A0-A8 区组进度、线上实验质量参数、材料管理、题库导入和导出任务
 - **线上实验质量**：正式工作段全屏门禁、每次切屏区间、2 秒违规阈值、120+20 秒无效行为、心跳/掉线/正式退出与 A/B 非对称收尾
 - **变量记录与服务器导出**：A/B 分目录归档、事件/内容/AI/任务2/问卷/线上质量完整记录，并保存反馈发送瞬间的 A/B 公司状态与 B 查看 A 原始材料的公司级前台可见时长；问卷草稿区分已提交/仅草稿/从未开始，任务2释放与开放完整性区间具备数据库去重；支持 zip 导出包 + 动态自检
@@ -38,15 +39,15 @@
 
 | 论文条件 | 系统码 | AI 条件 | 任务2提醒 | 叙事条件 |
 |---:|---|---|---|---|
-| 1 | A0 | 无 AI | continuous 高频 | neutral_info 中性 |
-| 2 | A1 | BASIC | continuous 高频 | neutral_info 中性 |
-| 3 | A2 | ADVANCED | continuous 高频 | neutral_info 中性 |
-| 4 | A7 | 无 AI | batch 低频 | neutral_info 中性 |
-| 5 | A3 | BASIC | batch 低频 | neutral_info 中性 |
-| 6 | A8 | 无 AI | continuous 高频 | coop_narrative 合作叙事 |
-| 7 | A4 | BASIC | continuous 高频 | coop_narrative 合作叙事 |
-| 8 | A6 | ADVANCED | batch 低频 | neutral_info 中性 |
-| 9 | A5 | ADVANCED | continuous 高频 | coop_narrative 合作叙事 |
+| 1 | A0 | 无 AI | 高频 | neutral_info 中性 |
+| 2 | A1 | BASIC | 高频 | neutral_info 中性 |
+| 3 | A2 | ADVANCED | 高频 | neutral_info 中性 |
+| 4 | A7 | 无 AI | 保护 | neutral_info 中性 |
+| 5 | A3 | BASIC | 保护 | neutral_info 中性 |
+| 6 | A8 | 无 AI | 高频 | coop_narrative 合作叙事 |
+| 7 | A4 | BASIC | 高频 | coop_narrative 合作叙事 |
+| 8 | A6 | ADVANCED | 保护 | neutral_info 中性 |
+| 9 | A5 | ADVANCED | 高频 | coop_narrative 合作叙事 |
 
 每个正式实验区组包含 A0-A8 各一次。已分配槽位不因退出或 session 取消而回收；Admin 切换实验局只影响后续新组成的 session，旧 session 始终使用创建时保存的快照。
 
@@ -163,8 +164,8 @@ powershell -ExecutionPolicy Bypass -File scripts/deploy/upload-git-archive.ps1 -
 
 - ✅ P0 服务器裸 IP 部署完成
 - ✅ P1 域名 + HTTPS + Nginx 反向代理已接入：`https://aiseek.tech`
-- ✅ A0-A8 九条件区组随机、V3.0 问卷与实验局管理已实现
-- ✅ V0.4 段前指导语顺序随机和任务2 V1.5.1 题库已实现
+- ✅ A0-A8 九条件区组随机、V3.2 后问卷与实验局管理已实现
+- ✅ 段前阅读与任务2 `formal60_v3` 排程已实现
 - ✅ 正式工作段线上质量状态机、数据库区间与导出 JSON 已实现
 - ✅ B 反馈发送上下文与 A 原始材料公司级可见时长已接入事件审计和公司导出
 - ⏳ 双被试三段人工验收、备份恢复演练、导出审查与公网端口收口

@@ -1,13 +1,12 @@
 # progress.md
 
-> 第十三次会议｜本地已全部就绪并验收通过，待放行后统一部署生产。生产尚未部署本轮代码或迁移。测试题由师兄在生产 Admin 维护，禁止用本地默认值回填。 详见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
+## 2026-12-31｜生产已部署 `a680d2c`，未开新局
+
+正式 v1 仍活动，登录开放 0/178。开场前新建并激活 `nine_condition_block_v2`、核验 900 题及策略；证书须在 2027-01-15 前续签。28 项迁移成功，测试题 8 道不变，重启新增 8 条旧局中断审计。[备份、核验和分析限制](../docs/plans/2026-12-31-meeting13-overhaul/implementation.md)。
 
 ## 2026-12-31｜后问卷 v3.2 与页面收口（f68e1aa）
 
 删除 MC2-01，更新提醒频率与文本单选。旧局升级零漂移，155 项测试、两端构建、A2 双端阅读到工作台、A8 缩放、48A–D 逐格比对、草稿刷新及表 10 下载回读通过。仅定向验收，未重跑全长。详见[implementation.md](../docs/plans/2026-12-31-meeting13-overhaul/implementation.md)。
-
-旧版回归和 v2 真机证据按条件、版本、库分列。以 docs/plans/2026-12-31-meeting13-overhaul/implementation.md 的验收结论和待办为准；本轮不发布生产。
-
 
 ## 早期启动摘要（历史，不代表当前阶段）
 

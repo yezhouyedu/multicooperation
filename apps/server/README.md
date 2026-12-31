@@ -1,9 +1,8 @@
 # apps/server
 
-> 第十三次会议｜本地已实现并完成隔离库全流程验收，尚未部署生产（待新版测试题与正式后问卷合入后统一上线）。范围与限制见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
+> 第十三次会议｜2026-12-31 生产已部署 `a680d2c`。开场前在 Admin 新建并激活 v2 实验局；旧局按快照解释。 [上线回执](../../docs/plans/2026-12-31-meeting13-overhaul/implementation.md)。
 
 本地先指定独立 DATABASE_URL，再生成 Prisma、部署增量迁移、构建。实验局激活前校验 900 题、卷哈希、每段 60 题与提醒配置。科研包分析 v8；详见数据库文件夹手册。
-
 
 科研 ZIP v2：`src/recording/export.service.ts` 从同一批查询构建 JSON 和 CSV；`research-tables.ts` 同时生成 11 张表头、唯一键和字典。镜像须带 `02_specs/04_pre_deploy/数据库文件夹手册.md`（`analysis-guide-start/end` 之间的说明进入 ZIP）。无新增迁移。仓库根目录构建 server 后可用 `node scripts/verify-research-export.cjs` 验收；仅限本机临时 PostgreSQL 容器 `mc_review_1213_local` 的 15436 端口、新建隔离库，需 PowerShell 7 和已安装依赖，不请求 AI。
 

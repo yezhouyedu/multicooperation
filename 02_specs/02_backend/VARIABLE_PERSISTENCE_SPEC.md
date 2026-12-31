@@ -1,9 +1,8 @@
 # VARIABLE_PERSISTENCE_SPEC.md
 
-> 第十三次会议｜本地已实现并完成隔离库全流程验收，尚未部署生产（待新版测试题与正式后问卷合入后统一上线）。范围与限制见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
+> 第十三次会议｜2026-12-31 生产已部署 `a680d2c`。开场前在 Admin 新建并激活 v2 实验局；旧局按快照解释。 [上线回执](../../docs/plans/2026-12-31-meeting13-overhaul/implementation.md)。
 
 ExperimentRun 固定条件及提醒策略，BlockPaper 按局、区组、段存卷，SideTaskPlan 冻结题目；ResearchReceipt 按局、人、事件幂等，ReadingCredit 按局、人、工作段累计，TaskAssignment.meeting13Evidence 保留各节点草稿与版本。新增字段缺失不可自动填 0。
-
 
 ## 2026-12-17 晚 任务2写入
 
