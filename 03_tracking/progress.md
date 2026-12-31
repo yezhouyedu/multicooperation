@@ -2,9 +2,10 @@
 
 > **历史归档指引**：`2026-04-03` 至 `2026-10-28` 的早期启动摘要与历史记录已完整归档至 [progress_01.md](progress_01.md)；如需追溯更早阶段的实现、调试或部署经过，请前往 `03_tracking/progress_01.md` 查看。本文件保留当前基线及 `2026-12-15` 起的近期记录。
 
-## 2026-12-31｜生产已部署 `a680d2c`，双端复核与 `/neat-freak` 收尾完成
+## 2026-12-31｜生产已部署（`server: a680d2c` / `web: b7d7a61`），冷复核 P0/P1 清零
 
 - 生产 `https://aiseek.tech` 已按固定提交 `a680d2c` 完成空场核查、项目外备份（`/var/backups/multi-cooperation/2026-12-31-meeting13/`，5 项 SHA-256 双端核验通过，未做恢复演练）与前后端/Nginx 发布；28 项迁移完成，测试题 8 道完好未覆盖，后问卷升至 `three_chapter_v3_2_20261231`，导出升级至分析包 v8（12 张 CSV）；重启为 8 个旧未完会话新增 `platform_service_interruption` 审计。
+- Codex 对 `00_start_materials/第十三次开会/` 全部 12 份 Word 逐字冷复核（[compliance-audit.md](../docs/plans/2026-12-31-meeting13-overhaul/compliance-audit.md)）确认 0 个 P0 错误、抓出 3 项前端 P1；同晚按固定提交 `b7d7a61` 完成 3 项前端 P1 补修（Admin 九局 v2 对照表、材料区真实 `scroll` 位移埋点、移除 B 查看 A 结果区旧星号说明）并仅热更新 `web` 容器 + 重载 `nginx`（不动 `server` / `postgres`），公网 JS 产物回读全部生效，实现 **P0=0、P1=0**。
 - 当前活跃局仍为 `nine_condition_block_v1`、登录开放 `0/178`；开场前须在 Admin 新建并激活 `nine_condition_block_v2`、核对 900 道启用题与卷哈希后再开放。`aiseek.tech` HTTPS 证书须在 **2027-01-15 07:59** 前续签。详证见 [implementation.md](../docs/plans/2026-12-31-meeting13-overhaul/implementation.md)。
 - 文档治理与清场：Codex（`7a1ef51`）与 Gemini（`873b144`）已完成双端 `/neat-freak` 知识对齐；将 `2026-04-03` 至 `2026-10-28` 早期记录无损归档至 [progress_01.md](progress_01.md)，清理早期调试残留文件与本地临时脚本。
 

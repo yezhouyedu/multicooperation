@@ -15,6 +15,7 @@
 - **公网与容器独立复核**：`https://aiseek.tech/api/health`、`login`、`admin` 均返回 200，`/` 307，匿名 `/api/admin/experiment-config` 返回 401；生产 `postgres` / `server` / `web` / `nginx` 全部正常运行；`server` 容器内 `/app/02_specs/04_pre_deploy/数据库文件夹手册.md` 已核对含正式 `## 第十三次会议｜分析包 v8` 导出标题（无“未部署”字样）。
 - **备份与数据库独立只读核验**：`/var/backups/multi-cooperation/2026-12-31-meeting13/` 权限 `700`/`600`，独立运行 `sha256sum -c SHA256SUMS` 五项全部 `OK`（未执行恢复演练）；`_prisma_migrations` 28 项成功、0 未决；`default-practice-quiz` 8 道题完整保留负责人 `19:58:24` 清理后的无前缀题干；`three-chapter-questionnaire-v3-0` 已升至 `three_chapter_v3_2_20261231`（仅含新版 `MC2-02` 与 `MC3-02` 单选 4 项，无 `MC2-01`）；历史 68 场 / 178 人（0 人开放）/ 1999 答卷 / 900 启用任务 2 题全部与基线一致。
 - **Gemini 侧 `/neat-freak` 补修**：在 Codex 29 份文档对齐基础上，进一步修正了 `README.md`、`README.en.md` 与 `02_specs/03_execution/实验条件与区组随机方案.md` 中仍把 A8/A4/A5 标为高频的旧 v1 表格矛盾、修正 `apps/server/README.md` 仍写 11 张表的旧描述、更新 `02_specs/README.md`（V3.2）、`01_rules/experiment_necessary.md`（标注旧 0.5 分与新 1 分）与 `启动prompt.txt` 顶部状态，并补齐 `codex-brief-06.md` 归档。全仓 76 份文档 UTF-8 零乱码、相对链接 0 断裂。
+- **冷复核 P1 闭环与 `web` 独立热更新（`2026-12-31 21:17`，`b7d7a61`）**：针对 Codex 冷复核 [compliance-audit.md](compliance-audit.md) 标出的 3 项前端 P1（Admin 九局对照表、材料区真实 `scroll` 位移埋点、B 查看 A 结果区移除旧星号提示），在空场核查（开放 0 人、近 10 分钟 0 事件、0 活跃 SQL）与本地 `tsc` / `next build` / `verify-practice-instructions.cjs` 通过后，按固定提交 `b7d7a61` 仅更新生产 `web` 容器并平滑重载 `nginx`（`server` 维持 `a680d2c`、`postgres` 均未重启）。公网 `https://aiseek.tech` 回读 JS 产物已确认 3 项 P1 全部线上生效，现遗留 **P0=0、P1=0**。
 
 ## 历史｜首轮隔离实施
 
