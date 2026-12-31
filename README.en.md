@@ -1,6 +1,6 @@
 # Multi Cooperation
 
-> Deployed on 2026-12-31 at `a680d2c`. The active run was still v1 with admission closed. Create and activate a v2 run in Admin before opening admission. Renew TLS before 2027-01-15. [Release checks](docs/plans/2026-12-31-meeting13-overhaul/implementation.md).
+> Deployed on 2026-12-31 (`server: a680d2c`, `web: b7d7a61`). Formal v2 run `RUN-20261231133558-B12F33` (`nine_condition_block_v2`, 540 slots, 180 verified paired block papers) is active and admission is open (`178/178`). Renew TLS before 2027-01-15. [Release checks](docs/plans/2026-12-31-meeting13-overhaul/implementation.md).
 
 New v2 runs (`nine_condition_block_v2`) freeze 60 Task 2 items per segment (`formal60_v3`), 1 point per correct Task 2 answer, attention protection for conditions 4–9, and post-survey `three_chapter_v3_2_20261231`. Earlier v1 runs retain their original assignments, 0.5-point scoring, and export snapshots.
 
