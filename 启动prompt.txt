@@ -1,6 +1,8 @@
-第十三次会议｜本地已实现并完成隔离库全流程验收，尚未部署生产（待新版测试题与正式后问卷合入后统一上线）。范围与限制见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
+第十三次会议｜本地已全部就绪并验收通过，待放行后统一部署生产。生产尚未部署本轮代码或迁移。测试题由师兄在生产 Admin 维护，禁止用本地默认值回填。 详见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
 
-接手先读 docs/plans/2026-12-31-meeting13-overhaul/implementation.md、当前进度与数据库文件夹手册。勿修改冻结测试题、正式后问卷或测试轮指导。先核 git status，区分本地、实测及上线。
+后问卷 `three_chapter_v3_2_20261231`：MC2-01 删除，MC2-02 提醒频率，MC3-02 单选。代码 f68e1aa；本地补拍见 output/playwright/meeting13/polish/，下一步 Gemini 复核，未放行生产。
+
+接手先读 docs/plans/2026-12-31-meeting13-overhaul/implementation.md、当前进度与数据库文件夹手册。保留师兄 Admin 测试题和现有测试轮指导。正式后问卷已按简报 05 收口，表 10 按提交版本区分。先核 git status，区分本地、实测及上线。
 
 你好，我们继续一个长期项目。请先不要急着改代码，先完成“理解项目并同步当前进度”这一步，再开始任何实现。
 
@@ -95,7 +97,7 @@
 - 正式工作段 A 固定 300 秒。正式 B 显示本公司剩余有效工作时间，跨段暂停续计；同时满足 300 秒与 A 已提交，才开放查看、反馈、提交。A 原始答题数据保留。
 - 正式要求、外部工具限制、报酬/退出告知始终确认；监测文字按Session.enabled显示，全屏要求还看fullscreenRequired。绝不能为显示注意事项而开启旧Session监测。B退出提示只显示10秒，刷新不重播；退出结果显示独立于监测开关。
 - 全站品牌及浏览器标题改为“实验任务平台”，备案内容/首页可见范围保持。BASIC隐藏相机，ADVANCED任务1/任务2截图能力不删。
-- 问卷当前修订`three_chapter_v3_1_20261010`：不显示分组标题，保留说明，可见题连续编号；性别男/女，年龄与年限前后端非负有限数校验，定向迁移活动/default模板，历史答案不改写。
+- 历史问卷修订`three_chapter_v3_1_20261010`：不显示分组标题，保留说明，可见题连续编号；性别男/女，年龄与年限前后端非负有限数校验，定向迁移活动/default模板，历史答案不改写。
 - AI历史修正为任务1按公司最近N条跨段连续、任务2按段隔离；高级AI恢复本人已发送的历史图片，不自动注入材料，数据库/导出不写base64。
 - 数据库新增`practiceADurationMinutes/practiceBDurationMinutes`，个人测试计时导出见`round_metadata.json.participantTiming`及`variables.json.treatments.practiceTiming`；共享时长快照另见`session_metadata.json.durations.practiceRoleMinutes`和`randomization.json.practiceTiming`。详细读法以《数据库文件夹手册》2026-10-10节为准，团队阶段兼容时间不等于个人作答时间。
 
