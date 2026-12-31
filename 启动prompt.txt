@@ -30,7 +30,7 @@
 
 其中尤其注意：
 
-- `03_tracking/progress.md` 是项目实施时间线，必须先看最新记录再判断做到哪里；业务规则仍以最新 specs 和代码为准。
+- `03_tracking/progress.md` 是项目实施时间线（保留当前基线及 `2026-12-15` 起记录；更早 `2026-04-03` 至 `2026-10-28` 历史记录已归档至 `03_tracking/progress_01.md`），必须先看最新记录再判断做到哪里；业务规则仍以最新 specs 和代码为准。
 - `02_specs/00_overview/APP_FLOW.md` 是主流程真相源。
 - `01_rules/experiment_necessary.md` 是实验方法、论文回溯、实验必要口径相关真相源。
 - `02_specs/04_pre_deploy/数据库文件夹手册.md` 是当前变量导出包阅读真相源。

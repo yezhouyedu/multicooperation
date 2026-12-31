@@ -149,7 +149,7 @@ powershell -ExecutionPolicy Bypass -File scripts/deploy/upload-git-archive.ps1 -
 | ------------------------------------------------------------------------------ | ----------------------------- |
 | [APP_FLOW.md](02_specs/00_overview/APP_FLOW.md)                                   | 实验主流程真相源              |
 | [PROJECT_RULES.md](01_rules/PROJECT_RULES.md)                                     | 协作规则                      |
-| [progress.md](03_tracking/progress.md)                                            | 项目实施时间线                |
+| [progress.md](03_tracking/progress.md)                                            | 项目实施时间线（2026-04～10 早期记录见 [progress_01.md](03_tracking/progress_01.md)） |
 | [实验条件与区组随机方案.md](02_specs/03_execution/实验条件与区组随机方案.md)      | A0-A8 与实验局区组随机真相源  |
 | [线上实验质量与行为监测方案.md](02_specs/03_execution/线上实验质量与行为监测方案.md) | 全屏、切屏、无效行为、掉线与退出真相源 |
 | [实验123计划.md](02_specs/03_execution/实验123计划.md)                            | 旧 session 历史兼容说明       |
