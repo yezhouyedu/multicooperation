@@ -2,11 +2,11 @@
 
 > Deployed on 2026-12-31 at `a680d2c`. The active run was still v1 with admission closed. Create and activate a v2 run in Admin before opening admission. Renew TLS before 2027-01-15. [Release checks](docs/plans/2026-12-31-meeting13-overhaul/implementation.md).
 
-New runs freeze the experimental design, the delivery plan and the reminder rules. Earlier runs retain their original assignments and scoring.
+New v2 runs (`nine_condition_block_v2`) freeze 60 Task 2 items per segment (`formal60_v3`), 1 point per correct Task 2 answer, attention protection for conditions 4–9, and post-survey `three_chapter_v3_2_20261231`. Earlier v1 runs retain their original assignments, 0.5-point scoring, and export snapshots.
 
 > English | [中文](README.md)
 
-2026-12-16: Formal B access requires both A's submission and 300 seconds of work segments per company. Viewing is optional. Correct Task 2 answers are worth 0.5 points under the manual scoring rules. Optional finance intake (off by default) precedes matching; its records are separate from research exports. See [study rules](02_specs/03_execution/1213研究逻辑与验收.md) and [export fields](02_specs/04_pre_deploy/数据库文件夹手册.md).
+2026-12-16 (legacy v1 baseline): Formal B access requires both A's submission and 300 seconds of work segments per company; viewing is optional. Optional finance intake (off by default) precedes matching and is separate from research exports. See [study rules](02_specs/03_execution/1213研究逻辑与验收.md) and [export fields](02_specs/04_pre_deploy/数据库文件夹手册.md).
 
 Multi Cooperation is a full-stack A/B collaboration experiment platform for studying how AI capability, Task 2 reminder frequency, and cooperation narratives affect human-AI teamwork.
 
@@ -20,19 +20,21 @@ The participant flow is:
 
 The production participant interface uses only “role A/B” and “Task 1/Task 2”. Older role names and Experiment 1/2/3 labels are retained only for historical data compatibility.
 
-## Formal conditions
+## Formal conditions (active v2: `nine_condition_block_v2`)
 
-| Paper condition | Code | AI | Task 2 reminder | Narrative |
+| Paper condition | Code | AI | Task 2 reminder (v2) | Setting (v2) |
 |---:|---|---|---|---|
 | 1 | A0 | None | frequent | neutral information |
 | 2 | A1 | BASIC | frequent | neutral information |
 | 3 | A2 | ADVANCED | frequent | neutral information |
 | 4 | A7 | None | protected | neutral information |
 | 5 | A3 | BASIC | protected | neutral information |
-| 6 | A8 | None | frequent | cooperation narrative |
-| 7 | A4 | BASIC | frequent | cooperation narrative |
+| 6 | A8 | None | protected | information collaboration |
+| 7 | A4 | BASIC | protected | information collaboration |
 | 8 | A6 | ADVANCED | protected | neutral information |
-| 9 | A5 | ADVANCED | frequent | cooperation narrative |
+| 9 | A5 | ADVANCED | protected | information collaboration |
+
+Legacy `nine_condition_block_v1` sessions (where A8/A4/A5 used frequent reminders) remain read-only under their creation-time snapshots.
 
 Each nine-session block contains every condition once. Claimed slots are never recycled after withdrawal or cancellation. A0, A7, and A8 have no participant-facing AI and the server rejects AI requests for those sessions.
 

@@ -4,7 +4,7 @@
 
 本地先指定独立 DATABASE_URL，再生成 Prisma、部署增量迁移、构建。实验局激活前校验 900 题、卷哈希、每段 60 题与提醒配置。科研包分析 v8；详见数据库文件夹手册。
 
-科研 ZIP v2：`src/recording/export.service.ts` 从同一批查询构建 JSON 和 CSV；`research-tables.ts` 同时生成 11 张表头、唯一键和字典。镜像须带 `02_specs/04_pre_deploy/数据库文件夹手册.md`（`analysis-guide-start/end` 之间的说明进入 ZIP）。无新增迁移。仓库根目录构建 server 后可用 `node scripts/verify-research-export.cjs` 验收；仅限本机临时 PostgreSQL 容器 `mc_review_1213_local` 的 15436 端口、新建隔离库，需 PowerShell 7 和已安装依赖，不请求 AI。
+科研导出包（分析版号 v8，12 张 CSV）：`src/recording/export.service.ts` 与 `src/recording/research-tables.ts` 同源生成原始 JSON、12 张分析表（`01`–`12`）、唯一键和字段字典；镜像必须包含 `02_specs/04_pre_deploy/数据库文件夹手册.md`（导出自动提取 `analysis-guide-start/end` 之间正文生成 `analysis/分析入门.md`）。本机隔离回归可使用 `scripts/verify-meeting13.cjs` / `scripts/verify-meeting13-history.cjs`（以及旧基线 `scripts/verify-research-export.cjs`），均仅连本地隔离 PostgreSQL，不请求付费 AI。
 
 2026-12-16：正式 B 以 `b-review.ts` 累计工作段 300 秒，A 已提交后才可查看、反馈或提交。草稿写入须带 `participantId`，B 查看与提交须带 `X-Participant-Id`，材料使用签名链接。财务补全默认关闭，独立密钥与处置流程见[运行手册](../../02_specs/05_server_deploy/部署运行手册.md)。[变量解释](../../02_specs/04_pre_deploy/数据库文件夹手册.md)。
 

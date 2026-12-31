@@ -8,7 +8,13 @@
 - PostgreSQL、server、web、nginx 均运行。`/api/health`、`/login`、`/admin` 200；`/` 首跳 307，跟随后 200；匿名 `/api/admin/experiment-config` 401。公网登录页、管理页分别 10、13 个脚本与 web 容器字节一致，登录页脚本路径集合 SHA-256 从 `ab1299099a4c…` 变为 `3e59cc9a9a4d…`。server 手册与发布归档 SHA-256 一致，分析包 v8 标题仅一处，导出段无环境限定词。
 - Prisma 成功 25→28，迁移时间 20:09:38（北京时间）。新增 `20261231000100_meeting13`、`20261231000200_meeting13_scope`、`20261231000300_meeting13_post_survey`；原有两条回滚尝试仍保留，30 行、未决 0。正式模板 `three_chapter_v3_2_20261231`：删除 MC2-01，MC2-02 提醒频率两端非常低/非常高，MC3-02 单选四项，两题与迁移字段匹配。`default-practice-quiz` 八题，3–8 无数字题号前缀，整行 JSONB SHA-256 前后一致：`9c01ca9d7baae2a7f4445380bc5f5401418489acc109b473b1cf6c25c4af359e`。不得用本地题覆盖。
 - 对照旧列行数与行哈希求和（用于检测漂移，非逐行比对）：会话 68、参与者 178、答卷 1999、草稿 431、分派 2442、进度 35576、快照 952、任务2计划 8240、作答日志 0、报酬确认 135 均一致；配置、实验局和其他模板未改。原有 113856 条事件摘要一致。`ServerLiveness` 单例随重启更新，自动追加 8 条 `platform_service_interruption`（`service_instance_changed`），涉及 2 个 MATCHED、6 个 IN_PROGRESS，最后更新分别不晚于 12/19 和 12/23。开场前人工复核导出标记，不能推断当时在线或直接删样本。
-- 只读快照：正式模式，活动局 `nine_condition_block_v1`，v2 局 0；登录按 `Participant.isActive` 控制（无独立 allowLogin 列），开放 0/178，任务2启用 900 题。开场前须由负责人在 Admin 创建并激活 `nine_condition_block_v2`，核对题卷、模式、提醒策略后再开放。证书 2027-01-15 07:59:59 北京时间到期，提前续签并核对公网证书。Gemini 下一步独立只读复核；本次未用生产被试做端到端测试。
+- 只读快照：正式模式，活动局 `nine_condition_block_v1`，v2 局 0；登录按 `Participant.isActive` 控制（无独立 allowLogin 列），开放 0/178，任务2启用 900 题。开场前须由负责人在 Admin 创建并激活 `nine_condition_block_v2`，核对题卷、模式、提醒策略后再开放。证书 2027-01-15 07:59:59 北京时间到期，提前续签并核对公网证书。本次未用生产被试做端到端测试。
+
+### [From: Gemini] 2026-12-31｜独立生产只读复核与双端 `/neat-freak` 终审
+
+- **公网与容器独立复核**：`https://aiseek.tech/api/health`、`login`、`admin` 均返回 200，`/` 307，匿名 `/api/admin/experiment-config` 返回 401；生产 `postgres` / `server` / `web` / `nginx` 全部正常运行；`server` 容器内 `/app/02_specs/04_pre_deploy/数据库文件夹手册.md` 已核对含正式 `## 第十三次会议｜分析包 v8` 导出标题（无“未部署”字样）。
+- **备份与数据库独立只读核验**：`/var/backups/multi-cooperation/2026-12-31-meeting13/` 权限 `700`/`600`，独立运行 `sha256sum -c SHA256SUMS` 五项全部 `OK`（未执行恢复演练）；`_prisma_migrations` 28 项成功、0 未决；`default-practice-quiz` 8 道题完整保留负责人 `19:58:24` 清理后的无前缀题干；`three-chapter-questionnaire-v3-0` 已升至 `three_chapter_v3_2_20261231`（仅含新版 `MC2-02` 与 `MC3-02` 单选 4 项，无 `MC2-01`）；历史 68 场 / 178 人（0 人开放）/ 1999 答卷 / 900 启用任务 2 题全部与基线一致。
+- **Gemini 侧 `/neat-freak` 补修**：在 Codex 29 份文档对齐基础上，进一步修正了 `README.md`、`README.en.md` 与 `02_specs/03_execution/实验条件与区组随机方案.md` 中仍把 A8/A4/A5 标为高频的旧 v1 表格矛盾、修正 `apps/server/README.md` 仍写 11 张表的旧描述、更新 `02_specs/README.md`（V3.2）、`01_rules/experiment_necessary.md`（标注旧 0.5 分与新 1 分）与 `启动prompt.txt` 顶部状态，并补齐 `codex-brief-06.md` 归档。全仓 76 份文档 UTF-8 零乱码、相对链接 0 断裂。
 
 ## 历史｜首轮隔离实施
 
