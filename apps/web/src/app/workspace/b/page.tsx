@@ -255,9 +255,6 @@ export default function WorkspaceBPage() {
   ) : (
     <div className="space-y-4 text-xs leading-6 text-[#4e5969]">
       <div className="rounded-lg border border-[#e5e6eb] bg-gray-50 p-3">
-        A会摘录标有*号的指标和数值，在材料中该记号仅作为A需要摘录的位置的提示，不代表其他含义。
-      </div>
-      <div className="rounded-lg border border-[#e5e6eb] bg-gray-50 p-3">
         <div className="mb-2 font-medium text-[#1d2129]">材料线索</div>
           <div className="space-y-2">
             {diligenceDraft.materialClues.map((row) => (

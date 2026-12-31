@@ -923,15 +923,15 @@ function SingleChoiceEditor({
 }
 
 const FORMAL_CONDITIONS = [
-  [1, 'A0', '无 AI', 'continuous 高频提醒', 'neutral_info 中性信息'],
-  [2, 'A1', 'BASIC 基础 AI', 'continuous 高频提醒', 'neutral_info 中性信息'],
-  [3, 'A2', 'ADVANCED 高级 AI', 'continuous 高频提醒', 'neutral_info 中性信息'],
-  [4, 'A7', '无 AI', 'batch 低频提醒', 'neutral_info 中性信息'],
-  [5, 'A3', 'BASIC 基础 AI', 'batch 低频提醒', 'neutral_info 中性信息'],
-  [6, 'A8', '无 AI', 'continuous 高频提醒', 'coop_narrative 合作叙事'],
-  [7, 'A4', 'BASIC 基础 AI', 'continuous 高频提醒', 'coop_narrative 合作叙事'],
-  [8, 'A6', 'ADVANCED 高级 AI', 'batch 低频提醒', 'neutral_info 中性信息'],
-  [9, 'A5', 'ADVANCED 高级 AI', 'continuous 高频提醒', 'coop_narrative 合作叙事'],
+  [1, 'A0', '无 AI', '高频提醒（8 强弹 + 52 滚动）', '中性信息（48A / 48C）'],
+  [2, 'A1', '基础 AI（BASIC）', '高频提醒（8 强弹 + 52 滚动）', '中性信息（48A / 48C）'],
+  [3, 'A2', '高级 AI（ADVANCED）', '高频提醒（8 强弹 + 52 滚动）', '中性信息（48A / 48C）'],
+  [4, 'A7', '无 AI', '注意力保护（1 强弹 + 1 滚动 + 确认）', '中性信息（48A / 48C）'],
+  [5, 'A3', '基础 AI（BASIC）', '注意力保护（1 强弹 + 1 滚动 + 确认）', '中性信息（48A / 48C）'],
+  [6, 'A8', '无 AI', '注意力保护（1 强弹 + 1 滚动 + 确认）', '信息协作（48B / 48D）'],
+  [7, 'A4', '基础 AI（BASIC）', '注意力保护（1 强弹 + 1 滚动 + 确认）', '信息协作（48B / 48D）'],
+  [8, 'A6', '高级 AI（ADVANCED）', '注意力保护（1 强弹 + 1 滚动 + 确认）', '中性信息（48A / 48C）'],
+  [9, 'A5', '高级 AI（ADVANCED）', '注意力保护（1 强弹 + 1 滚动 + 确认）', '信息协作（48B / 48D）'],
 ] as const;
 
 function ExperimentRunPanel({ activeMode, onChanged }: { activeMode: ExperimentMode; onChanged: () => Promise<void> }) {
@@ -1010,9 +1010,10 @@ function ExperimentRunPanel({ activeMode, onChanged }: { activeMode: ExperimentM
 
       <div className="overflow-x-auto border-y border-[#eaecf0] py-3">
         <table className="w-full min-w-[720px] text-left text-xs">
-          <thead className="text-[#86909c]"><tr><th className="py-2">论文条件</th><th>系统码</th><th>AI</th><th>任务2提醒</th><th>叙事</th></tr></thead>
+          <thead className="text-[#86909c]"><tr><th className="py-2">论文条件</th><th>系统码</th><th>AI</th><th>任务2提醒（v2）</th><th>协作 / 叙事（v2）</th></tr></thead>
           <tbody>{FORMAL_CONDITIONS.map((row) => <tr key={row[1]} className="border-t border-[#f0f1f2]"><td className="py-2 font-semibold">条件 {row[0]}</td><td>{row[1]}</td><td>{row[2]}</td><td>{row[3]}</td><td>{row[4]}</td></tr>)}</tbody>
         </table>
+        <div className="mt-2 text-[11px] text-[#86909c]">上表为现役 v2（nine_condition_block_v2）默认配置；历史 v1 旧局仍按创建时快照运行。</div>
       </div>
 
       <div className="flex flex-wrap gap-2">

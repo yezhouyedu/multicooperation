@@ -97,31 +97,61 @@ export function ReminderEntry(props:Props) {
       if(Array.isArray(saved)) pending.current=saved;
     }catch { /* malformed local buffer is not research evidence */ }
     const interval=setInterval(()=>void flush(),1500);
-    let last=-Infinity,delta=0;
+    let last=-Infinity,delta=0,lastUserInput=-Infinity;
+    const scrollState=new WeakMap<Element,{materialId:string;top:number;left:number}>();
+    const scrollKeys=new Set(['ArrowDown','ArrowUp','ArrowLeft','ArrowRight','PageDown','PageUp','Home','End',' ']);
+    function markInput(e:Event){
+      if(!e.isTrusted) return;
+      if(e instanceof KeyboardEvent && !scrollKeys.has(e.key)) return;
+      lastUserInput=performance.now();
+    }
     function material(event:Event) {
       if(current.current.trackingOnly||current.current.expanded||document.hidden||!document.hasFocus()||blocked()) return;
       const area=document.querySelector<HTMLElement>('[data-tutorial-anchor="material-panel"] [data-active-material]');
       if(!area) return;
       let detail=(event as CustomEvent).detail;
-      if(event instanceof WheelEvent){
-        if(!event.isTrusted||!(event.target instanceof Element)||!area.contains(event.target)||event.ctrlKey) return;
-        const viewport=event.target.closest('.overflow-auto,.overflow-y-auto');
-        if(!viewport||viewport.scrollHeight<=viewport.clientHeight) return;
-        delta+=Math.abs(event.deltaY);
-        if(delta<100||performance.now()-last<3000) return;
-        delta=0;last=performance.now();
-        detail={materialId:area.dataset.activeMaterial,actionType:'scroll'};
+      if(event.type==='scroll'){
+        const now=performance.now();
+        if(now-lastUserInput>1200) return;
+        const el=event.target;
+        if(!(el instanceof HTMLElement)||!area.contains(el)) return;
+        if(el.scrollHeight<=el.clientHeight&&el.scrollWidth<=el.clientWidth) return;
+        const activeMat=area.dataset.activeMaterial;
+        if(!activeMat) return;
+        const top=el.scrollTop,left=el.scrollLeft;
+        const prev=scrollState.get(el);
+        scrollState.set(el,{materialId:activeMat,top,left});
+        if(!prev||prev.materialId!==activeMat){
+          if(top===0&&left===0) return;
+          delta+=Math.abs(top)+Math.abs(left);
+        }else{
+          const moved=Math.abs(top-prev.top)+Math.abs(left-prev.left);
+          if(moved===0) return;
+          delta+=moved;
+        }
+        lastUserInput=now;
+        if(delta<100||now-last<3000) return;
+        delta=0;last=now;
+        detail={materialId:activeMat,actionType:'scroll'};
       }
       if(!detail?.materialId) return;
       log('material',{...detail,isAMaterial:JSON.parse(area.dataset.aMaterials??'[]').includes(detail.materialId)});
     }
     window.addEventListener('meeting13-material',material);
-    window.addEventListener('wheel',material,{passive:true,capture:true});
+    window.addEventListener('wheel',markInput,{passive:true,capture:true});
+    window.addEventListener('pointerdown',markInput,{passive:true,capture:true});
+    window.addEventListener('touchstart',markInput,{passive:true,capture:true});
+    window.addEventListener('keydown',markInput,{passive:true,capture:true});
+    window.addEventListener('scroll',material,{passive:true,capture:true});
     function leave(){persist();void flush();}
     window.addEventListener('pagehide',leave);
     return ()=>{
       window.removeEventListener('meeting13-material',material);
-      window.removeEventListener('wheel',material,true);
+      window.removeEventListener('wheel',markInput,true);
+      window.removeEventListener('pointerdown',markInput,true);
+      window.removeEventListener('touchstart',markInput,true);
+      window.removeEventListener('keydown',markInput,true);
+      window.removeEventListener('scroll',material,true);
       clearInterval(interval);window.removeEventListener('pagehide',leave);leave();
     };
   },[endpoint,participantId,segment]);
