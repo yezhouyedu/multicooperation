@@ -1,6 +1,7 @@
 'use client';
 
 import { persistDraft } from '@/lib/draft-sync';
+import { meeting13 } from '@/content/meeting-13';
 import { aText } from '@/content/meeting-1213';
 import { PerformanceText } from './performance-text';
 import type { CompanyData } from '@/lib/session-runtime';
@@ -25,6 +26,7 @@ type AEditorData = {
 };
 
 type Props = {
+  variant?: '48A'|'48B';
   sessionCode: string;
   participantId?: string;
   taskId?: string;
@@ -101,6 +103,7 @@ function choiceLabel(value: '' | 'HAS' | 'NONE') {
 }
 
 export function ATaskEditor({
+  variant,
   sessionCode,
   participantId,
   taskId,
@@ -110,6 +113,7 @@ export function ATaskEditor({
   phase = 'formal',
   segmentIndex = 0,
 }: Props) {
+  const copy=variant ? meeting13[variant] : null;
   const normalized = useMemo(() => normalizeData(initialData, company), [company, initialData]);
   const [form, setForm] = useState(normalized);
   const [status, setStatus] = useState('');
@@ -182,9 +186,11 @@ export function ATaskEditor({
       metrics: form.metrics,
       materialClues: form.materialClues,
       noteTypes: form.noteTypes,
+      ...(copy?{handoffMemo:form.handoffMemo,handoffMemoFilled:Boolean(form.handoffMemo.trim())}:{
       handoffMemoChoice: form.handoffMemoChoice,
       handoffMemo: form.handoffMemoChoice === '本次不填写' ? '' : form.handoffMemo,
       handoffMemoFilled: form.handoffMemoChoice !== '本次不填写' && !!form.handoffMemo.trim(),
+      }),
     };
   }
 
@@ -276,7 +282,7 @@ export function ATaskEditor({
             <h2 className="text-center text-[22px] font-bold tracking-[0.02em]">A端任务表</h2>
             <div className="mt-6 space-y-1 text-[13px] leading-7 text-[#4e5969]">
               <div className="font-semibold text-[#1d2129]">填写说明</div>
-              {aText.intro.map(line => <div key={line}>{line}</div>)}
+              {(copy ? copy.slice(2,6) : aText.intro).map(line => <div key={line}>{line}</div>)}
             </div>
           </div>
 
@@ -284,6 +290,7 @@ export function ATaskEditor({
             <div className="text-xs text-[#86909c]">{isAutosaving ? '自动保存中...' : status}</div>
           )}
 
+          {copy && <section className='space-y-2 text-sm leading-6'><h3 className='font-bold'>{copy[6]}</h3><p>{copy[7]}</p><DocTable><tbody>{[8,11,14,17].map(i=><tr key={i}>{copy.slice(i,i+3).map((v,j)=><Td key={j}>{v}</Td>)}</tr>)}</tbody></DocTable></section>}
           <section className="space-y-3">
             <h3 className="text-[16px] font-bold">一、公司信息</h3>
             <DocTable>
@@ -304,7 +311,7 @@ export function ATaskEditor({
             <div>
               <h3 className="text-[16px] font-bold">二、A.1 基础数值摘录区</h3>
               <p className="mt-1 text-[13px] leading-6 text-[#4e5969]">
-                {aText.extract}
+                {copy?.[26]??aText.extract}
               </p>
             </div>
             <DocTable>
@@ -319,7 +326,7 @@ export function ATaskEditor({
                       value={form.metrics.indicator}
                       onChange={(event) => updateMetric('indicator', event.target.value)}
                       disabled={disabled}
-                      placeholder="例：总资产"
+                      placeholder={copy?.[29]??'例：总资产'}
                       className="w-full border-none bg-transparent px-0 py-0 text-[13px] outline-none focus:bg-[#fafbff] placeholder:text-[#4e5969] disabled:opacity-60"
                     />
                   </Td>
@@ -328,7 +335,7 @@ export function ATaskEditor({
                       value={form.metrics.content}
                       onChange={(event) => updateMetric('content', event.target.value)}
                       disabled={disabled}
-                      placeholder="例：2亿元"
+                      placeholder={copy?.[30]??'例：2亿元'}
                       className="w-full border-none bg-transparent px-0 py-0 text-[13px] outline-none focus:bg-[#fafbff] placeholder:text-[#4e5969] disabled:opacity-60"
                     />
                   </Td>
@@ -341,7 +348,7 @@ export function ATaskEditor({
             <div>
               <h3 className="text-[16px] font-bold">三、A.2 材料线索记录区</h3>
               <p className="mt-1 text-[13px] leading-6 text-[#4e5969]">
-                {aText.clues}
+                {copy?.[32]??aText.clues}
               </p>
             </div>
             <DocTable minWidth="min-w-[980px]">
@@ -430,9 +437,9 @@ export function ATaskEditor({
 
           <section className="space-y-3">
             <div>
-              <h3 className="text-[16px] font-bold">{aText.memoTitle}</h3>
+              <h3 className="text-[16px] font-bold">{copy?.[68]??aText.memoTitle}</h3>
               <p className="mt-1 text-[13px] leading-6 text-[#4e5969]">
-                {aText.memo}
+                {copy?.[69]??aText.memo}
               </p>
             </div>
             <DocTable>
@@ -441,7 +448,7 @@ export function ATaskEditor({
                   <Th className="w-[220px]">字段</Th>
                   <Th>填写内容</Th>
                 </tr>
-                <tr>
+                {!copy && <>                 <tr>
                   <Td>备注</Td>
                   <Td>
                     <div className="grid gap-2 md:grid-cols-2">
@@ -459,8 +466,9 @@ export function ATaskEditor({
                     </div>
                   </Td>
                 </tr>
+                </>}
                 <tr>
-                  <Td>给 B 的判断建议</Td>
+                  <Td>{copy?.[72]??'给 B 的判断建议'}</Td>
                   <Td>
                     <textarea
                       value={form.handoffMemoChoice === '本次不填写' ? '' : form.handoffMemo}
@@ -470,7 +478,7 @@ export function ATaskEditor({
                       }}
                       disabled={disabled || form.handoffMemoChoice === '本次不填写'}
                       rows={6}
-                      placeholder="没有特别需要提醒的内容，可保持留空。"
+                      placeholder={copy?undefined:'没有特别需要提醒的内容，可保持留空。'}
                       className="w-full resize-none border-none bg-transparent px-0 py-0 text-[13px] leading-7 outline-none focus:bg-[#fafbff] placeholder:text-[#b0b7c3] disabled:opacity-60"
                     />
                   </Td>
@@ -478,13 +486,13 @@ export function ATaskEditor({
               </tbody>
             </DocTable>
             <p className="text-[12px] leading-6 text-[#86909c]">
-              {aText.tip}
+              {copy?.[74]??aText.tip}
             </p>
           </section>
 
           <section className="space-y-3">
             <h3 className="text-[16px] font-bold">五、绩效说明</h3>
-            <PerformanceText personal={aText.personal} />
+            {copy ? copy.slice(76).map((v,i)=><p key={i} className='text-sm leading-6'>{v}</p>) : <PerformanceText personal={aText.personal} />}
           </section>
         </div>
       </div>

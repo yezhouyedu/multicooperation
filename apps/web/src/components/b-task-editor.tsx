@@ -1,6 +1,9 @@
 'use client';
 
 import { persistDraft } from '@/lib/draft-sync';
+import { meeting13 } from '@/content/meeting-13';
+import { NormalGrid,empty48 } from './normal48-grid';
+import { total48, type Normal48 } from '@/lib/normal48';
 import { bText } from '@/content/meeting-1213';
 import { PerformanceText } from './performance-text';
 import type { CompanyData } from '@/lib/session-runtime';
@@ -18,6 +21,8 @@ type InfoPoint = {
 type BEditorData = {
   opportunities?: InfoPoint[];
   risks?: InfoPoint[];
+  normal48?: Normal48;
+  moves48?: ReturnType<typeof import("@/lib/normal48").toggle48>["moves"];
   overallAssessment?: string;
   finalDecision?: '投资' | '不投资' | '';
   confidence?: 1 | 2 | 3 | 4 | 5 | null;
@@ -28,6 +33,7 @@ type BEditorData = {
 };
 
 type Props = {
+  variant?: '48C'|'48D'; access?: boolean;
   sessionCode: string;
   participantId?: string;
   taskId?: string;
@@ -64,6 +70,7 @@ function padInfoPoints(points?: InfoPoint[]) {
 function normalizeData(value: unknown) {
   const data = (value && typeof value === 'object' ? value : {}) as BEditorData;
   return {
+    normal48:data.normal48??empty48(),moves48:data.moves48??[],
     opportunities: padInfoPoints(data.opportunities),
     risks: padInfoPoints(data.risks),
     overallAssessment: typeof data.overallAssessment === 'string' ? data.overallAssessment : '',
@@ -93,6 +100,7 @@ function Td({ children, className = '' }: { children?: ReactNode; className?: st
 }
 
 function InfoPointSection({
+  modern,
   title,
   hint,
   checked,
@@ -105,6 +113,7 @@ function InfoPointSection({
   onAddRow,
   onRemoveRow,
 }: {
+  modern?: boolean;
   title: string;
   hint: string;
   checked: boolean;
@@ -131,8 +140,8 @@ function InfoPointSection({
         <tbody>
           <tr>
             <Th className="w-[54px]">序号</Th>
-            <Th>信息简述（≤50字）</Th>
-            <Th className="w-[156px]">证据来源（四选一）</Th>
+            <Th>{modern?'证据关键词或短语（不超过20字）':'信息简述（≤50字）'}</Th>
+            <Th className="w-[156px]">{modern?'主要来源（单选）':'证据来源（四选一）'}</Th>
             <Th className="w-[76px]">操作</Th>
           </tr>
           {rows.map((row, index) => (
@@ -141,11 +150,11 @@ function InfoPointSection({
               <Td>
                 <textarea
                   value={row.text}
-                  onChange={(event) => onTextChange(index, event.target.value.slice(0, maxInfoLength))}
+                  onChange={(event) => onTextChange(index, Array.from(event.target.value).slice(0,modern?20:maxInfoLength).join(''))}
                   disabled={disabled || checked}
                   rows={2}
                   className="w-full resize-none border-none bg-transparent px-0 py-0 text-[13px] leading-6 outline-none focus:bg-[#fafbff] placeholder:text-[#b0b7c3] disabled:opacity-60"
-                  placeholder="尽量写成会影响投资判断的事实或线索"
+                  placeholder={modern?undefined:'尽量写成会影响投资判断的事实或线索'}
                 />
               </Td>
               <Td>
@@ -159,7 +168,7 @@ function InfoPointSection({
                         onChange={() => onSourceChange(index, option)}
                         disabled={disabled || checked}
                       />
-                      <span>{option}</span>
+                      <span>{modern?option.replace('A的材料','A 的原始材料').replace('A的','A 的'):option}</span>
                     </label>
                   ))}
                 </div>
@@ -185,13 +194,14 @@ function InfoPointSection({
         className="flex w-full items-center justify-center gap-2 rounded border border-blue-200 bg-blue-50/50 px-3 py-2 text-[13px] font-medium text-blue-700 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
       >
         <span aria-hidden="true" className="text-base leading-none">+</span>
-        <span>添加一条信息点</span>
+        <span>{modern?'添加一条':'添加一条信息点'}</span>
       </button>
     </section>
   );
 }
 
 export function BTaskEditor({
+  variant,access=false,
   sessionCode,
   participantId,
   taskId,
@@ -201,6 +211,7 @@ export function BTaskEditor({
   phase = 'formal',
   segmentIndex = 0,
 }: Props) {
+  const copy=variant ? meeting13[variant] : null;
   const normalized = useMemo(() => normalizeData(initialData), [initialData]);
   const [form, setForm] = useState(normalized);
   const [status, setStatus] = useState('');
@@ -272,13 +283,13 @@ export function BTaskEditor({
     return {
       opportunities: form.opportunities,
       risks: form.risks,
-      overallAssessment: form.overallAssessment,
+      ...(variant ? {normal48:form.normal48,moves48:form.moves48} : {overallAssessment: form.overallAssessment}),
       finalDecision: form.finalDecision,
       confidence: form.confidence,
       noObviousOpportunity: form.noObviousOpportunity,
       noObviousRisk: form.noObviousRisk,
-      ordinaryOpportunityCount: form.ordinaryOpportunityCount,
-      ordinaryRiskCount: form.ordinaryRiskCount,
+      ordinaryOpportunityCount: variant ? total48(form.normal48,'opportunity') : form.ordinaryOpportunityCount,
+      ordinaryRiskCount: variant ? total48(form.normal48,'risk') : form.ordinaryRiskCount,
     };
   }
 
@@ -358,7 +369,7 @@ export function BTaskEditor({
             <h2 className="text-center text-[22px] font-bold tracking-[0.02em]">B端任务表</h2>
             <div className="mt-6 space-y-1 text-[13px] leading-7 text-[#4e5969]">
               <div className="font-semibold text-[#1d2129]">填写说明</div>
-              {bText.intro.map(line => <div key={line}>{line}</div>)}
+              {copy ? copy.slice(2,5).map(line=><p key={line}>{line}</p>) : <>{bText.intro.map(line => <div key={line}>{line}</div>)}</>}
             </div>
           </div>
 
@@ -366,7 +377,7 @@ export function BTaskEditor({
             <div className="text-xs text-[#86909c]">{isAutosaving ? '自动保存中...' : status}</div>
           )}
 
-          <section className="space-y-3">
+{copy ? <div className="space-y-2 text-sm leading-6">{[5,19].map((k,j)=><div key={k}><h3 className="font-bold">{copy[k]}</h3>{!j && <p>{copy[6]}</p>}<DocTable><tbody>{Array.from({length:j?5:4},(_,i)=><tr key={i}>{copy.slice(k+(j?1:2)+i*(j?2:3),k+(j?1:2)+(i+1)*(j?2:3)).map((v,n)=><Td key={n}>{v}</Td>)}</tr>)}</tbody></DocTable></div>)}</div> : <>          <section className="space-y-3">
             <h3 className="text-[16px] font-bold">证据来源选项说明</h3>
             <DocTable>
               <tbody>
@@ -394,7 +405,7 @@ export function BTaskEditor({
             </DocTable>
           </section>
 
-          <section className="space-y-3">
+</>}          <section className="space-y-3">
             <h3 className="text-[16px] font-bold">一、公司信息</h3>
             <DocTable>
               <tbody>
@@ -406,11 +417,11 @@ export function BTaskEditor({
             </DocTable>
           </section>
 
-          <InfoPointSection
-            title="二、重要机会信息点枚举区（不用填写普通机会）"
+          <InfoPointSection modern={!!copy}
+            title={copy?.[33] ?? "二、重要机会信息点枚举区（不用填写普通机会）"}
             hint=""
             checked={form.noObviousOpportunity}
-            checkedLabel="若未发现重要机会，可勾选此处：未发现重要机会。否则请至少填写一条。"
+            checkedLabel={copy?.[34] ?? "若未发现重要机会，可勾选此处：未发现重要机会。否则请至少填写一条。"}
             rows={form.opportunities}
             disabled={disabled}
             onToggle={(value) => {
@@ -427,11 +438,11 @@ export function BTaskEditor({
             onRemoveRow={(index) => updateList('opportunities', (rows) => rows.filter((_, rowIndex) => rowIndex !== index))}
           />
 
-          <InfoPointSection
-            title="三、重要风险信息点枚举区（不用填写普通风险）"
+          <InfoPointSection modern={!!copy}
+            title={copy?.[47] ?? "三、重要风险信息点枚举区（不用填写普通风险）"}
             hint=""
             checked={form.noObviousRisk}
-            checkedLabel="若未发现重要风险，可勾选此处：未发现重要风险。否则请至少填写一条。"
+            checkedLabel={copy?.[48] ?? "若未发现重要风险，可勾选此处：未发现重要风险。否则请至少填写一条。"}
             rows={form.risks}
             disabled={disabled}
             onToggle={(value) => {
@@ -448,7 +459,8 @@ export function BTaskEditor({
             onRemoveRow={(index) => updateList('risks', (rows) => rows.filter((_, rowIndex) => rowIndex !== index))}
           />
 
-          <section className="space-y-3">
+{copy ? <NormalGrid state={form.normal48} disabled={disabled} access={phase==='formal' && access}
+            change={({state,moves})=>{setForm(prev=>({...prev,normal48:state,moves48:[...prev.moves48,...moves]}));touch();}}/> : <>          <section className="space-y-3">
             <div>
               <h3 className="text-[16px] font-bold">四、综合判断</h3>
               <p className="mt-1 text-[13px] leading-6 text-[#4e5969]">{bText.reason}</p>
@@ -475,14 +487,14 @@ export function BTaskEditor({
             </DocTable>
           </section>
 
-          <section className="space-y-3">
+</>}          <section className="space-y-3">
             <div>
               <h3 className="text-[16px] font-bold">五、最终投资建议</h3>
-              <p className="mt-1 text-[12px] leading-6 text-[#86909c]">提示：请在最终提交前检查机会/风险信息点、来源、综合判断和最终投资建议是否完整。</p>
+{copy ? <div>{copy.slice(101,106).map(v=><p key={v}>{v}</p>)}</div> : <>              <p className="mt-1 text-[12px] leading-6 text-[#86909c]">提示：请在最终提交前检查机会/风险信息点、来源、综合判断和最终投资建议是否完整。</p>
               <div className="mt-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-[12px] leading-6 text-[#1e80ff]">
                 {bText.rules.map((line, i) => <div key={line} className={i === 0 ? 'font-semibold' : ''}>{line}</div>)}
               </div>
-            </div>
+</>}            </div>
             <DocTable>
               <tbody>
                 <tr>
@@ -493,7 +505,7 @@ export function BTaskEditor({
                   <Td>识别到重要机会数量</Td>
                   <Td>{opportunityCount}</Td>
                 </tr>
-                <tr>
+{copy ? <>{(['risk','opportunity'] as const).map((dir,i)=><tr key={dir}><Td>{copy[93+2*i]}</Td><Td>{total48(form.normal48,dir)??'—'}</Td></tr>)}</> : <>                <tr>
                   <Td>识别到普通风险数量</Td>
                   <Td>
                     <input
@@ -527,7 +539,7 @@ export function BTaskEditor({
                     />
                   </Td>
                 </tr>
-                <tr>
+</>}                <tr>
                   <Td>最终投资建议</Td>
                   <Td>
                     <div className="flex flex-wrap gap-6">
@@ -580,7 +592,7 @@ export function BTaskEditor({
 
           <section className="space-y-3">
             <h3 className="text-[16px] font-bold">六、绩效说明</h3>
-            <PerformanceText personal={bText.personal} />
+            {copy ? copy.slice(107).map((v,i)=><p className='text-sm leading-6' key={i}>{v}</p>) : <PerformanceText personal={bText.personal} />}
           </section>
         </div>
       </div>

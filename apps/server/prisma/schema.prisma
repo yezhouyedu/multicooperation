@@ -70,6 +70,8 @@ model Participant {
 }
 
 model Session {
+  researchReceipts ResearchReceipt[]
+  readingCredits ReadingCredit[]
   admissions           Admission[]
   id                   String                      @id @default(cuid())
   code                 String                      @unique
@@ -201,6 +203,7 @@ model Company {
 }
 
 model TaskAssignment {
+  meeting13Evidence Json?
   id                       String            @id @default(cuid())
   sessionId                String
   companyId                String
@@ -248,6 +251,7 @@ model ServerLiveness {
 }
 
 model ExperimentConfig {
+  meeting13Policy Json?
   id                               String                 @id @default("default")
   activeExperimentMode             String                 @default("manual")
   experimentModeSettings           Json?
@@ -292,6 +296,9 @@ model ExperimentConfig {
 }
 
 model ExperimentRun {
+  policySnapshot Json?
+  paperBankHash String?
+  papers BlockPaper[]
   id                  String                    @id @default(cuid())
   code                String                    @unique
   name                String
@@ -561,6 +568,10 @@ model SideTaskItem {
 }
 
 model SideTaskPlan {
+  slotRole String?
+  plannedReminderType String?
+  itemCharCount Int?
+  itemSnapshot Json?
   id                     String    @id @default(cuid())
   sessionId              String
   segmentIndex           Int
@@ -793,4 +804,44 @@ model IdempotencyRecord {
   @@index([route])
   @@index([scope])
   @@index([expiresAt])
+}
+
+model BlockPaper {
+  runId String
+  blockIndex Int
+  segmentIndex Int
+  seed String
+  algorithm String
+  bankHash String
+  slots Json
+  digest String
+  run ExperimentRun @relation(fields: [runId], references: [id], onDelete: Restrict)
+  @@id([runId,blockIndex,segmentIndex])
+}
+
+model ReadingCredit {
+  session Session @relation(fields:[sessionId],references:[id],onDelete:Cascade)
+  sessionId String
+  participantId String
+  segmentIndex Int
+  epoch String
+  seq Int
+  creditedMs Int
+  lastAt DateTime
+  visible Boolean
+  @@id([sessionId,participantId,segmentIndex])
+}
+
+model ResearchReceipt {
+  session Session @relation(fields:[sessionId],references:[id],onDelete:Cascade)
+  sessionId String
+  participantId String
+  eventId String
+  segmentIndex Int
+  kind String
+  clientAt DateTime?
+  receivedAt DateTime @default(now())
+  body Json
+  @@id([sessionId,participantId,eventId])
+  @@index([sessionId,participantId,segmentIndex,receivedAt])
 }

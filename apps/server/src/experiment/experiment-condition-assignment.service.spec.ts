@@ -4,6 +4,7 @@ import { ExperimentConditionAssignmentService } from './experiment-condition-ass
 describe('ExperimentConditionAssignmentService experiment run lifecycle', () => {
   function setup() {
     const tx = {
+      blockPaper:{deleteMany:jest.fn()},
       experimentRun: {
         findUnique: jest.fn(),
         updateMany: jest.fn(),
@@ -69,6 +70,7 @@ describe('ExperimentConditionAssignmentService experiment run lifecycle', () => 
     tx.experimentRun.delete.mockResolvedValue({ id: 'run-1' });
 
     await expect(service.deleteRun('run-1')).resolves.toEqual({ id: 'run-1' });
+    expect(tx.blockPaper.deleteMany).toHaveBeenCalledWith({where:{runId:'run-1'}});
     expect(tx.experimentRun.delete).toHaveBeenCalledWith({ where: { id: 'run-1' } });
   });
 

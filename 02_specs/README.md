@@ -1,5 +1,10 @@
 # 02_specs
 
+> 第十三次会议｜本地已实现并完成隔离库全流程验收，尚未部署生产（待新版测试题与正式后问卷合入后统一上线）。范围与限制见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
+
+第十三次会议方案、代码及验收证据见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。新局按版本冻结处理条件；旧局保持历史任务、计分和导出口径。
+
+
 2026-12-16 更新：[研究逻辑、人工计分与预实验复核](03_execution/1213研究逻辑与验收.md) · [数据库文件夹手册：B 计时、表单、财务边界与双档 AI](04_pre_deploy/数据库文件夹手册.md)。
 
 2026-12-15：[DeepSeek 双档、速度实测与发布验收](06_resilience/DEEPSEEK_20261215.md)；研究变量与历史兼容见[数据库文件夹手册](04_pre_deploy/数据库文件夹手册.md)首节。

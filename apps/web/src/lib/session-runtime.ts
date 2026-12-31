@@ -107,6 +107,9 @@ export type QuestionnaireTemplate = {
 };
 
 export type RuntimeState = {
+  meeting13?: boolean;
+  aForm13?: '48A' | '48B';
+  bForm13?: '48C' | '48D';
   assignedRole: 'A' | 'B';
   maskedPhone?: string | null;
   paymentPhoneConfirmed?: boolean;
@@ -190,6 +193,10 @@ export type RuntimeState = {
     answer: string | null;
   }>;
   sideTaskConfig: {
+    reminders?: {
+      serverAt:number;endAt:number;confirm:boolean;
+      plans:{planId:string;order:number;at:number;type:'modal'|'ticker'|'silent'}[];
+    };
     dispatchMode: 'continuous' | 'batch';
     scrollDurationSec: number;
     holdSec: number;

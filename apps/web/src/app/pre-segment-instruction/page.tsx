@@ -29,6 +29,40 @@ export default function PreSegmentInstructionPage() {
   const [error, setError] = useState('');
   const openedRef = useRef<string | null>(null);
   const instruction = runtime?.preSegmentInstruction ?? null;
+  const v3 = instruction?.instructionTextId.startsWith('V3_');
+  const [credit, setCredit] = useState(0);
+  const [visible,setVisible] = useState(false);
+  const code=bootstrap?.sessionCode;
+  const pid=bootstrap?.participantId;
+  const segment=instruction?.workSegment;
+  useEffect(()=>{
+    if(!v3 || !code || !pid || !segment || instruction?.selfCompleted || !instruction?.openedAt) return;
+    let disposed=false, seq=0, last=performance.now(), accepted=-1;
+    const epoch=crypto.randomUUID();
+    setCredit(0);
+    function pulse(){
+      const current=document.visibilityState==='visible' && document.hasFocus();
+      setVisible(current);
+      const now=performance.now(), elapsed=now-last, n=seq++;
+      last=now;
+      void participantFetch(`${serverBaseUrl}/experiment/session/${code}/pre-segment-instruction/pulse`,{
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({participantId:pid,segment,epoch,seq:n,elapsed,visible:current}),
+      }).then(async res=>{
+        if(!res.ok) return;
+        const data=await res.json();
+        if(disposed || n<=accepted) return;
+        accepted=n;
+        if(data.stale) {setCredit(0);return;}
+        setCredit(data.creditedMs);
+      }).catch(()=>{if(!disposed && n===0) seq=0;});
+    }
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible' && document.hasFocus()) pulse();},1500);
+    const events=['visibilitychange','blur','focus','pagehide','pageshow'];
+    events.forEach(e=>window.addEventListener(e,pulse,true));
+    pulse();
+    return ()=>{disposed=true;window.clearInterval(timer);events.forEach(e=>window.removeEventListener(e,pulse,true));};
+  },[v3,code,pid,segment,instruction?.selfCompleted,instruction?.openedAt]);
 
   useEffect(() => {
     if (!bootstrap && !loading) {
@@ -78,16 +112,17 @@ export default function PreSegmentInstructionPage() {
   }, [instruction?.durationSeconds, instruction?.remainingSeconds, instruction?.workSegment]);
 
   useEffect(() => {
+    if (v3) { setRemaining(Math.ceil((15000-credit)/1000));return; }
     if (!instruction || instruction.selfCompleted || remaining <= 0) return;
     const timer = window.setInterval(() => {
       setRemaining((value) => Math.max(0, value - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [instruction, instruction?.selfCompleted, remaining]);
+  }, [instruction, instruction?.selfCompleted, remaining,v3,credit]);
 
   const canContinue = useMemo(
-    () => Boolean(instruction && !instruction.selfCompleted && remaining <= 0 && !submitting),
-    [instruction, remaining, submitting],
+    () => Boolean(instruction && !instruction.selfCompleted && (v3 ? visible && credit>=15000 : remaining<=0) && !submitting),
+    [instruction, remaining, submitting,v3,visible,credit],
   );
 
   async function handleContinue() {

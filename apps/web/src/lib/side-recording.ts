@@ -4,7 +4,7 @@ import { createClientEventId, recordTimestampEvent } from './timestamp-events';
 import { createIdempotencyKey } from './idempotency';
 import { loginScope } from './participant-fetch';
 
-type Context = { taskAssignmentId?: string; companyId?: string; sideTaskPlanId?: string | null };
+type Context = { visitRef?:{current:string};taskAssignmentId?: string; companyId?: string; sideTaskPlanId?: string | null };
 
 export function useSideVisit(sessionCode: string, participantId: string | undefined, role: 'A' | 'B',
   segmentIndex: number, open: boolean, context: Context) {
@@ -15,13 +15,14 @@ export function useSideVisit(sessionCode: string, participantId: string | undefi
     if (!open || !participantId) return;
     let visitId = '';
     const emit = (eventType: string, source: string) => {
-      const input = { sessionCode, participantId, role, segmentIndex, ...latest.current,
+      const input = { sessionCode, participantId, role, segmentIndex, taskAssignmentId:latest.current.taskAssignmentId,companyId:latest.current.companyId,sideTaskPlanId:latest.current.sideTaskPlanId,
         phase: 'formal' as const, eventType, payload: { visitId, source, clientEventId: `${visitId}:${eventType}` } };
       void recordTimestampEvent(input).then(ok => { if (!ok) void recordTimestampEvent(input); });
     };
     const enter = () => {
       if (visitId) return;
-      visitId = createClientEventId('visit');
+      visitId = latest.current.visitRef?.current || createClientEventId('visit');
+      if(latest.current.visitRef)latest.current.visitRef.current='';
       emit('side_area_entered', 'side_task_panel_open');
     };
     close.current = source => {

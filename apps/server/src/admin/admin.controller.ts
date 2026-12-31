@@ -159,9 +159,12 @@ export class AdminController {
     return this.adminService.getExperimentRuns();
   }
 
+  @Post('manual-reminders')
+  manualReminders(@Body() body:{policy:unknown}){return this.adminService.saveDebugPolicy(body.policy);}
+
   @Post('experiment-runs')
-  createExperimentRun(@Body() body: { name?: string }) {
-    return this.adminService.createExperimentRun(body.name);
+  createExperimentRun(@Body() body: { name?: string; policy?: unknown }) {
+    return this.adminService.createExperimentRun(body.name,body.policy);
   }
 
   @Post('experiment-runs/:id/activate')

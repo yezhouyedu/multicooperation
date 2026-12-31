@@ -1,5 +1,10 @@
 # Multi Cooperation
 
+> Meeting 13: local implementation only. No production deployment. The revised quiz and post-study survey must be integrated before rollout.
+
+New runs freeze the experimental design, the delivery plan and the reminder rules. Earlier runs retain their original assignments and scoring. See docs/plans/2026-12-31-meeting13-overhaul/implementation.md for local checks and limitations.
+
+
 > English | [中文](README.md)
 
 2026-12-16: Formal B access requires both A's submission and 300 seconds of work segments per company. Viewing is optional. Correct Task 2 answers are worth 0.5 points under the manual scoring rules. Optional finance intake (off by default) precedes matching; its records are separate from research exports. See [study rules](02_specs/03_execution/1213研究逻辑与验收.md) and [export fields](02_specs/04_pre_deploy/数据库文件夹手册.md).

@@ -113,7 +113,7 @@ export default function WorkspaceAPage() {
           onQuit={runtime?.phase === 'formal_work' && !sideTaskExpanded && !['SELF_DROPPED', 'STOP_AFTER_A_DROPOUT'].includes(runtime.onlineIntegrity.outcome) ? requestExperimentQuit : undefined}
         />
         {bootstrap && runtime ? (
-          <SideTaskStrip
+          <SideTaskStrip meeting13={runtime.meeting13}
             onExpandedChange={setSideTaskExpanded}
             sessionCode={bootstrap.sessionCode}
             participantId={bootstrap.participantId}
@@ -140,7 +140,7 @@ export default function WorkspaceAPage() {
               key={runtime.currentTask.id}
               sidebar={<CompanyMaterialPanel ref={materialPanelRef} company={company} />}
               sidebarTitle="参考材料"
-              onSidebarCapture={() => materialPanelRef.current?.startCapture()}
+              onSidebarCapture={runtime.phase === 'formal_work' && runtime.aiEnabled && runtime.aiLevel === 'ADVANCED' ? () => materialPanelRef.current?.startCapture() : undefined}
               taskPane={
                 <div className="flex h-full flex-col">
                   <div className="flex items-center justify-between border-b border-[#e5e6eb] px-5 py-3 text-xs text-[#86909c]">
@@ -158,7 +158,7 @@ export default function WorkspaceAPage() {
                   </div>
                   <ScopedZoomSurface className="min-h-0 flex-1 overflow-y-auto" contentClassName="min-h-full">
                     {bootstrap ? (
-                      <ATaskEditor
+                      <ATaskEditor variant={runtime.aForm13}
                         sessionCode={bootstrap.sessionCode}
                         participantId={bootstrap.participantId}
                         taskId={runtime.currentTask.id}
@@ -175,7 +175,7 @@ export default function WorkspaceAPage() {
               aiPane={
                 bootstrap ? (
                   <ScopedZoomSurface className="h-full overflow-hidden" contentClassName="h-full">
-                    <AiChatPanel
+                    <AiChatPanel meeting13={runtime.meeting13}
                       sessionCode={bootstrap.sessionCode}
                       participantId={bootstrap.participantId}
                       role="A"
@@ -193,7 +193,7 @@ export default function WorkspaceAPage() {
                             ? '测试轮仅用于熟悉任务流程，AI助手将在正式任务开始后启用'
                             : undefined
                       }
-                      onScreenshot={() => materialPanelRef.current?.startCapture()}
+                      onScreenshot={runtime.phase === 'formal_work' && runtime.aiEnabled && runtime.aiLevel === 'ADVANCED' ? () => materialPanelRef.current?.startCapture() : undefined}
                     />
                   </ScopedZoomSurface>
                 ) : (

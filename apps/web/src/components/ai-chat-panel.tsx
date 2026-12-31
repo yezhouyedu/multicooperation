@@ -1,4 +1,5 @@
 'use client';
+import { meeting13 as cards } from '@/content/meeting-13';
 import { participantFetch } from '@/lib/participant-fetch';
 
 import { ClipboardEvent, KeyboardEvent, memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -32,6 +33,7 @@ type Props = {
   sideTaskPlanId?: string;
   phase?: 'practice' | 'formal';
   segmentIndex?: number;
+  meeting13?: boolean;
   aiLevel?: 'BASIC' | 'ADVANCED';
   disabledReason?: string;
   onScreenshot?: () => void;
@@ -339,6 +341,7 @@ export function AiChatPanel({
   participantId = 'preview-participant',
   role,
   accent,
+  meeting13,
   contextType = 'main',
   companyId,
   taskAssignmentId,
@@ -733,7 +736,7 @@ export function AiChatPanel({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden">
+    <div data-meeting13-streaming={meeting13&&streamingMessageId?'true':undefined} className="flex h-full min-h-0 flex-col overflow-hidden">
       <div
         ref={messageListRef}
         onScroll={event => {
@@ -744,9 +747,9 @@ export function AiChatPanel({
       >
         {loading ? <div className="text-sm text-[#86909c]">AI 历史记录加载中...</div> : null}
         <div className="flex flex-col gap-6">
-          {!loading && messages.length === 0 ? (
+          {!loading && (meeting13 || messages.length === 0) ? (
             <div className="rounded-3xl border border-[#e5e6eb] bg-white/96 p-4 text-sm leading-7 text-[#4e5969] shadow-sm backdrop-blur-sm">
-              AI助手可以帮你处理和分析资料。
+              {meeting13 ? cards[contextType==='side' ? imageEnabled?'sideADVANCED':'sideBASIC' : imageEnabled?'mainADVANCED':'mainBASIC'].map((line,i)=><p key={i}>{line}</p>) : 'AI助手可以帮你处理和分析资料。'}
             </div>
           ) : null}
 

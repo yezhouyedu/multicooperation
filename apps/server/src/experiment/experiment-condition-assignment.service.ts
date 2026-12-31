@@ -1,3 +1,5 @@
+import { MEETING13 } from './experiment-conditions';
+import { loadBank, paper13, parsePolicy } from './meeting13';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -18,19 +20,28 @@ const DESIGN_VERSION = 'nine_condition_block_v1';
 export class ExperimentConditionAssignmentService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async createRun(name?: string) {
+  async createRun(name?: string, policy?: unknown) {
+    const version = policy === undefined ? DESIGN_VERSION : MEETING13;
+    const frozen = version === MEETING13 ? parsePolicy(policy) : undefined;
     const masterSeed = generateExperimentSeed();
     const code = `RUN-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}-${masterSeed.slice(0, 6).toUpperCase()}`;
+    const bank = frozen ? await loadBank(this.prisma) : null;
+    const papers: ReturnType<typeof paper13>[] = [];
+    if (bank) for(let block=1;block<=DEFAULT_INITIAL_BLOCKS;block++) {
+      for(let segment=1;segment<=3;segment++) papers.push(paper13(bank,'',masterSeed,block,segment));
+      await new Promise<void>(resolve=>setImmediate(resolve));
+    }
     return this.prisma.$transaction(async (tx) => {
       const run = await tx.experimentRun.create({
         data: {
           code,
           name: name?.trim() || code,
           masterSeed,
-          designVersion: DESIGN_VERSION,
+          designVersion: version, policySnapshot:frozen, paperBankHash:bank?.bankHash,
           initialBlockCount: DEFAULT_INITIAL_BLOCKS,
         },
       });
+      if (papers.length) await tx.blockPaper.createMany({data:papers.map(p=>({...p,runId:run.id}))});
       await this.appendBlocks(tx, run.id, 1, DEFAULT_INITIAL_BLOCKS, masterSeed);
       return tx.experimentRun.findUniqueOrThrow({ where: { id: run.id } });
     });
@@ -41,7 +52,12 @@ export class ExperimentConditionAssignmentService {
       await admissionLock(tx);
       const run = await tx.experimentRun.findUnique({ where: { id: runId } });
       if (!run) throw new NotFoundException('实验局不存在');
-      if (run.designVersion !== DESIGN_VERSION) {
+      if (run.designVersion === MEETING13) {
+        const bank=await loadBank(tx);
+        if (!run.policySnapshot || run.paperBankHash!==bank.bankHash || await tx.blockPaper.count({where:{runId,bankHash:bank.bankHash}})!==run.generatedBlockCount*3)
+          throw new BadRequestException('卷库与实验局不一致');
+        parsePolicy(run.policySnapshot);
+      } else if (run.designVersion !== DESIGN_VERSION) {
         throw new BadRequestException('该实验局属于旧七条件设计，不能重新启用；请创建新的九条件实验局');
       }
       if (run.status!=='ACTIVE') await rotateQueue(tx,'run_changed');
@@ -77,8 +93,23 @@ export class ExperimentConditionAssignmentService {
         );
       }
 
+      await tx.blockPaper.deleteMany({where:{runId}});
       await tx.experimentRun.delete({ where: { id: runId } });
       return { id: runId };
+    });
+  }
+
+  async saveDebugPolicy(policy:unknown) {
+    const reminderPolicy=parsePolicy(policy);
+    return this.prisma.$transaction(async tx=>{
+      await admissionLock(tx);
+      const config=await tx.experimentConfig.findUniqueOrThrow({where:{id:'default'}});
+      if(config.activeExperimentMode!=='manual') throw new BadRequestException('仅手动调试模式可修改，不得覆盖正式局');
+      await loadBank(tx);
+      await rotateQueue(tx,'mode_changed');
+      const previous=(config.experimentModeSettings??{}) as Prisma.JsonObject;
+      await tx.experimentConfig.update({where:{id:'default'},data:{experimentModeSettings:{...previous,reminderPolicy}}});
+      return {ok:true,reminderPolicy};
     });
   }
 
@@ -149,15 +180,24 @@ export class ExperimentConditionAssignmentService {
 
   async claimNextSlot(tx: Prisma.TransactionClient, runId: string, sessionId: string, sessionCode: string) {
     const existing = await tx.experimentConditionSlot.findUnique({ where: { assignedSessionId: sessionId } });
-    if (existing) return this.toAssignment(existing);
+    if (existing) {
+      if(existing.experimentRunId!==runId)throw new BadRequestException('不可跨实验局重复配对');
+      return this.toAssignment(existing);
+    }
+    const run=await tx.experimentRun.findUnique({where:{id:runId}});
+    if(!run||run.status!=='ACTIVE'||![DESIGN_VERSION,MEETING13].includes(run.designVersion)) throw new BadRequestException('正式实验局不可用');
+    if(run.designVersion===MEETING13){
+      if(!run.policySnapshot||!run.paperBankHash) throw new BadRequestException('正式局缺少冻结参数');
+      parsePolicy(run.policySnapshot);
+    }
 
     let slot = await tx.experimentConditionSlot.findFirst({
       where: { experimentRunId: runId, status: 'AVAILABLE' },
       orderBy: { globalPosition: 'asc' },
     });
     if (!slot) {
-      const run = await tx.experimentRun.findUnique({ where: { id: runId } });
-      if (!run || run.status !== 'ACTIVE') throw new BadRequestException('正式实验局不可用');
+
+      if(run.designVersion===MEETING13) throw new BadRequestException('预生成区组已用完');
       await this.appendBlocks(tx, run.id, run.generatedBlockCount + 1, REFILL_BLOCKS, run.masterSeed);
       slot = await tx.experimentConditionSlot.findFirstOrThrow({
         where: { experimentRunId: runId, status: 'AVAILABLE' },

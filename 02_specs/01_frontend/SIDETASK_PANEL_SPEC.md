@@ -1,5 +1,10 @@
 # SIDETASK_PANEL_SPEC.md
 
+> 第十三次会议｜本地已实现并完成隔离库全流程验收，尚未部署生产（待新版测试题与正式后问卷合入后统一上线）。范围与限制见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
+
+正式轮固定浅灰按钮无计数，滚动与按钮共用入口。强弹居中、限定背景和键盘焦点；保护确认靠近入口，主线点击可继续。实际进入取 side_area_entered，不能用点击或许可代替。旧局与测试教学沿用原路径。
+
+
 > 状态：2026-06-20 已对齐当前实现
 > 位置：`02_specs/01_frontend/SIDETASK_PANEL_SPEC.md`
 

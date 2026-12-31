@@ -32,6 +32,7 @@ export function MaterialTabs({
     }
     onActiveChange?.(key);
     if (options?.userInitiated) {
+      if (key!==active) window.dispatchEvent(new CustomEvent('meeting13-material',{detail:{materialId:key,actionType:'tab'}}));
       window.dispatchEvent(
         new CustomEvent('practice-tutorial-event', {
           detail: { type: 'material_tab', key, userInitiated: true },

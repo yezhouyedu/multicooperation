@@ -31,8 +31,12 @@ export function isExperimentCondition(value: unknown): value is ExperimentCondit
   return EXPERIMENT_CONDITIONS.includes(value as ExperimentCondition);
 }
 
-export function experimentConditionDefinition(condition: ExperimentCondition) {
-  return EXPERIMENT_CONDITION_DEFINITIONS[condition];
+export const MEETING13 = 'nine_condition_block_v2';
+export const PAPER_ORDER = ['A0','A1','A2','A7','A3','A8','A4','A6','A5'] as const;
+export function experimentConditionDefinition(condition: ExperimentCondition, version?: string) {
+  const original = EXPERIMENT_CONDITION_DEFINITIONS[condition];
+  if (version !== MEETING13) return original;
+  return { ...original, sideDispatchMode: PAPER_ORDER.indexOf(condition) < 3 ? 'continuous' as const : 'batch' as const };
 }
 
 export function generateExperimentSeed() {

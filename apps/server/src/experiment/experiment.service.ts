@@ -34,6 +34,8 @@ import { buildMaterialPublicUrl, normalizeMaterials } from '../admin/materials';
 import { ExperimentAuditService } from '../recording/experiment-audit.service';
 import { validateNumericAnswers } from '../questionnaire/validate-answers';
 import { arrivalSeconds, scheduleSnapshot } from './side-schedule';
+import { reading13 } from './reading13';
+import { checkNormal48 } from './normal48';
 import {
   FORMAL_QUESTIONNAIRE_TEMPLATE_ID,
   formalQuestionnaireTemplateJson,
@@ -461,6 +463,65 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     return result;
   }
 
+  async receipts(code:string, input:{participantId:string;segmentIndex:number;claim?:string;events:unknown[]}) {
+    const {participantId,segmentIndex,claim,events}=input;
+    const session=await this.prisma.session.findUniqueOrThrow({where:{code},include:{pairings:true}});
+    if(!session.pairings[0] || !participantId || ![session.pairings[0].participantAId,session.pairings[0].participantBId].includes(participantId) ||
+      !(session.experimentSnapshot as any)?.meeting13 ||
+      ![1,3,5].includes(segmentIndex) || !Array.isArray(events) || events.length>64 ||
+      JSON.stringify(events).length>32768) throw new BadRequestException('Invalid receipt batch');
+    const role=this.resolveParticipantRole(session.pairings[0],participantId);
+    const key={sessionId:session.id,participantId,segmentIndex};
+    const rows=events.map(raw=>{
+      const event=raw as Record<string,unknown>;
+      if(typeof event?.eventId!=='string'|| !/^[a-f0-9-]{36}$/.test(event.eventId) ||
+        !['shown','skipped','choice','entry','confirm','material','closed'].includes(String(event.kind)) ||
+        typeof event.clientAt!=='number'|| !Number.isFinite(new Date(event.clientAt).getTime()))
+        throw new BadRequestException('Invalid receipt');
+      return {...key,eventId:event.eventId,kind:String(event.kind),clientAt:new Date(event.clientAt),body:event as Prisma.InputJsonObject};
+    });
+    if(rows.length) await this.prisma.researchReceipt.createMany({data:rows,skipDuplicates:true});
+    if(!claim) return {ok:true};
+    await this.assertRoleCanContinue(session.id,role);
+    const plan=await this.prisma.sideTaskPlan.findFirst({where:{id:claim,sessionId:session.id,segmentIndex}});
+    const now=Date.now();
+    if(session.runtimePhase!==RuntimePhase.FORMAL_WORK || session.currentSegmentIndex!==segmentIndex ||
+       !session.currentSegmentEnds || session.currentSegmentEnds.getTime()<=now ||
+       !plan?.scheduledAt || !['modal','ticker'].includes(plan.plannedReminderType??'') ||
+       now<plan.scheduledAt.getTime() || now-plan.scheduledAt.getTime()>=20000 || plan.isArchivedAtSegmentEnd)
+      return {granted:false};
+    const result=await this.prisma.researchReceipt.createMany({skipDuplicates:true,data:[{
+      ...key,eventId:`permit:${claim}`,kind:'permit',body:{planId:claim,type:plan.plannedReminderType},
+    }]});
+    return {granted:result.count===1};
+  }
+
+  async readingPulse(sessionCode:string, participantId:string, pulse:{segment:number;epoch:string;seq:number;elapsed:number;visible:boolean}) {
+    const session=await this.prisma.session.findUniqueOrThrow({where:{code:sessionCode},include:{pairings:true}});
+    if(session.runtimePhase!==RuntimePhase.PRE_SEGMENT_INSTRUCTION || !(session.experimentSnapshot as any)?.meeting13 ||
+       pulse.segment!==workSegmentFromRuntimeSegment(session.currentSegmentIndex) || !session.pairings[0] ||
+       !/^[a-f0-9-]{36}$/.test(pulse.epoch) || !Number.isSafeInteger(pulse.seq) || pulse.seq<0 ||
+       !Number.isFinite(pulse.elapsed) || pulse.elapsed<0 || typeof pulse.visible!=='boolean') throw new BadRequestException('Invalid pulse');
+    if(!participantId||![session.pairings[0].participantAId,session.pairings[0].participantBId].includes(participantId)) throw new BadRequestException('Invalid reader');
+    const role=this.resolveParticipantRole(session.pairings[0],participantId);
+    await this.assertRoleCanContinue(session.id,role);
+    const key={sessionId:session.id,participantId,segmentIndex:pulse.segment};
+    return this.prisma.$transaction(async tx=>{
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${JSON.stringify(key)}))`;
+      const where={sessionId_participantId_segmentIndex:key};
+      const old=await tx.readingCredit.findUnique({where});
+      const lastAt=new Date();
+      const same=old?.epoch===pulse.epoch;
+      if(old && (same ? pulse.seq<=old.seq : pulse.seq!==0)) return {creditedMs:old.creditedMs,stale:!same};
+      const gap=old ? +lastAt-+old.lastAt : 0;
+      const credit=old?.visible && same && pulse.seq===old.seq+1 && gap<=3000
+        ? Math.max(0,Math.floor(Math.min(2500,gap,pulse.elapsed))) : 0;
+      const data={lastAt,epoch:pulse.epoch,seq:pulse.seq,visible:pulse.visible,creditedMs:Math.min(15000,(old?.creditedMs??0)+credit)};
+      await tx.readingCredit.upsert({where,create:{...key,...data},update:data});
+      return {creditedMs:data.creditedMs,stale:false};
+    });
+  }
+
   async openPreSegmentInstruction(sessionCode: string, participantId: string) {
     const synced = await this.syncRuntime(sessionCode);
     const session = synced.session;
@@ -550,6 +611,13 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
 
       const openedAt = this.progressDate(opened.payload, 'pageOpenTime') ?? opened.createdAt;
       const enabledAt = new Date(openedAt.getTime() + instruction.durationSeconds * 1000);
+      if ((session.experimentSnapshot as any)?.meeting13) {
+        const credit=await tx.readingCredit.findUnique({where:{sessionId_participantId_segmentIndex:{
+          sessionId:session.id,participantId,segmentIndex:workSegment,
+        }}});
+        if(!credit?.visible || credit.creditedMs<15000 || Date.now()-credit.lastAt.getTime()>3000)
+          throw new BadRequestException('Reading credit incomplete');
+      }
       const now = new Date();
       if (now < enabledAt) {
         throw new BadRequestException('Instruction reading time has not elapsed');
@@ -739,6 +807,9 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     return {
       ok: true,
       assignedRole,
+      aForm13: (session.experimentSnapshot as any)?.taskFormVariant?.A,
+      bForm13: (session.experimentSnapshot as any)?.taskFormVariant?.B,
+      meeting13: Boolean((session.experimentSnapshot as any)?.meeting13),
       maskedPhone: this.maskPhone(currentParticipant?.phone),
       phase: this.mapRuntimePhase(session.runtimePhase),
       segmentIndex: session.currentSegmentIndex,
@@ -1397,8 +1468,20 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${task.id}`}))`;
       const latest = await tx.taskAssignment.findUniqueOrThrow({ where: { id: task.id } });
+      if ((session.experimentSnapshot as any)?.meeting13 && task.phase==='FORMAL') {
+        const state=await tx.session.findUniqueOrThrow({where:{id:session.id},include:{segmentStates:true,pairings:true}});
+        if(latest.frozenAt || state.runtimePhase!=='FORMAL_WORK'||!state.currentSegmentEnds||state.currentSegmentEnds<=new Date()
+          || (data.aDraft!==undefined && latest.aSubmittedAt)) throw new BadRequestException('任务不可恢复');
+        if(data.bDraft!==undefined||data.bFeedbackDraft!==undefined){
+          if(latest.bCompletedAt||latest.bSequenceIndex===null) throw new BadRequestException('任务不可恢复');
+          await this.captureReview(tx,latest,state,state.segmentStates,state.pairings[0]?.participantBId);
+          if(data.bFeedbackDraft!==undefined) this.assertBAccessReady(state,latest,'恢复反馈');
+          if(data.bDraft!==undefined) checkNormal48(data.bDraft,this.isBAccessReady(state,latest));
+        }
+      }
       const versions = { ...readDraftVersions(latest.draftVersions) };
       for (const snapshot of latestSnapshots) {
         if (!snapshot.role || !snapshot.section) continue;
@@ -1485,7 +1568,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
-      if (task.phase === ExperimentPhase.PRACTICE || body.role === 'B') {
+      if (task.phase === ExperimentPhase.PRACTICE || body.role === 'B' || (session.experimentSnapshot as any)?.meeting13) {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
       }
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${task.id}`}))`;
@@ -1501,12 +1584,21 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       }
       const latest = await tx.taskAssignment.findUniqueOrThrow({ where: { id: task.id } });
       const version = checkDraftVersion(latest.draftVersions, `${body.role}:${body.section ?? 'main'}`, body.expectedRevision, body.mutationId);
+      if (!version.duplicate && task.phase==='FORMAL' && body.role==='A' && (session.experimentSnapshot as any)?.meeting13){
+        const state=await tx.session.findUniqueOrThrow({where:{id:session.id}});
+        const now=new Date();
+        if(state.runtimePhase!=='FORMAL_WORK'||!state.currentSegmentEnds||state.currentSegmentEnds<=now||latest.aSubmittedAt||latest.frozenAt||
+          !latest.aDeadlineAt||latest.aDeadlineAt<=now) throw new BadRequestException('当前任务已暂停或结束');
+      }
       if (!version.duplicate && task.phase === 'FORMAL' && body.role === 'B') {
         const state = await tx.session.findUniqueOrThrow({ where: { id: session.id }, include: { segmentStates: true } });
-        if (latest.bCompletedAt || latest.bSequenceIndex === null || state.runtimePhase !== 'FORMAL_WORK'
+        if (latest.bCompletedAt || latest.frozenAt || latest.bSequenceIndex === null || state.runtimePhase !== 'FORMAL_WORK'
           || !state.currentSegmentEnds || state.currentSegmentEnds <= new Date()) throw new BadRequestException('当前任务已暂停或结束');
-        await this.captureReview(tx, latest, state.segmentStates, pair!.participantBId);
+        await this.captureReview(tx, latest, state, state.segmentStates, pair!.participantBId);
         if (body.section === 'feedback') this.assertBAccessReady(state, latest, '反馈');
+      }
+      if ((session.experimentSnapshot as any)?.meeting13 && !version.duplicate && data.bDraft !== undefined) {
+        checkNormal48(data.bDraft,this.isBAccessReady(await tx.session.findUniqueOrThrow({where:{id:session.id}}),latest));
       }
       if (!version.duplicate) await tx.taskAssignment.update({ where: { id: task.id }, data: { ...data, draftVersions: version.versions as Prisma.InputJsonValue } });
       return { ok: true, revision: version.revision, duplicate: version.duplicate };
@@ -1542,10 +1634,12 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     await this.assertRoleCanContinue(session.id, ParticipantRole.B);
     const first = await this.prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${taskId}`}))`;
       const task = await tx.taskAssignment.findFirstOrThrow({ where: { id: taskId, sessionId: session.id }, include: { session: true } });
       this.assertBAccessReady(task.session, task, '查看');
       if (task[field]) return false;
-      await tx.taskAssignment.update({ where: { id: taskId }, data: { [field]: new Date() } });
+      await tx.taskAssignment.update({ where: { id: taskId }, data: { [field]: new Date(),
+        ...this.evidence13(task,session,field==='bViewedAInfoAt'?'pre_view_a':'first_materials') } });
       return true;
     });
     if (first) {
@@ -1914,12 +2008,20 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     if (task.aDeadlineAt && now < task.aDeadlineAt) {
       throw new BadRequestException('5 分钟窗口尚未结束，请继续完成任务表');
     }
-    await this.prisma.taskAssignment.update({
+    await this.prisma.$transaction(async tx=>{
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${taskId}`}))`;
+      const latest=await tx.taskAssignment.findUniqueOrThrow({where:{id:taskId},include:{session:true}});
+      if(latest.aSubmittedAt) return;
+      if(latest.session.runtimePhase!=='FORMAL_WORK'||latest.frozenAt||!latest.aDeadlineAt||latest.aDeadlineAt>now)
+        throw new BadRequestException('任务尚未到提交时点');
+      await tx.taskAssignment.update({
       where: { id: taskId },
       data: {
-        aSubmittedAt: task.aSubmittedAt ?? now,
-        aUnlockedForBAt: task.aUnlockedForBAt ?? now,
-        bCanSubmitAt: task.bReviewCompletedAt ? now : null,
+        aSubmittedAt: now,
+        aUnlockedForBAt: now,
+        bCanSubmitAt: this.gateAt(latest,now),
+        ...(latest.bReviewCompletedAt?this.evidence13(latest,session,'pre_unlock'):{}),
         bPostAAiLevel: task.bPostAAiLevel ?? this.getTaskAiLevel(synced.config, session.currentSegmentIndex, session),
         crossUpgradeBoundaryFlag: this.hasCrossUpgradeBoundary({
           ...task,
@@ -1927,6 +2029,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         }),
         aRemainingSeconds: this.computeRemainingSeconds(task.aDeadlineAt),
       },
+      });
     });
 
     await this.recordProgress({
@@ -1954,12 +2057,14 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
 
     const result = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${taskId}`}))`;
       const latest = await tx.taskAssignment.findUniqueOrThrow({ where: { id: taskId }, include: { session: true } });
       if (latest.bCompletedAt) return { ok: true, taskId, duplicate: true };
       this.assertBAccessReady(latest.session, latest, '提交');
+      if((latest.session.experimentSnapshot as any)?.meeting13 && latest.bDraft!=null) checkNormal48(latest.bDraft,true);
       await tx.taskAssignment.update({
         where: { id: taskId },
-        data: { bCompletedAt: new Date() },
+        data: { bCompletedAt: new Date(), ...this.evidence13(latest,latest.session,'final') },
       });
 
       // FORMAL 阶段：B 完成后从池中分配下一个公司
@@ -2236,14 +2341,16 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         if (current && !current.bReviewCompletedAt) {
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${current.id}`}))`;
           const latest = await tx.taskAssignment.findUniqueOrThrow({ where: { id: current.id } });
-          await this.captureReview(tx, latest, session.segmentStates, session.pairings[0]?.participantBId);
-          current.bReviewCompletedAt = latest.bReviewCompletedAt;
+          await this.captureReview(tx, latest, session, session.segmentStates, session.pairings[0]?.participantBId);
+          Object.assign(current,latest);
         }
       }
 
       if (session.runtimePhase === RuntimePhase.FORMAL_WORK && session.currentSegmentEnds && session.currentSegmentEnds <= now) {
         const currentATask = session.tasks.find((task) => !task.aSubmittedAt);
         if (currentATask?.aDeadlineAt && currentATask.aDeadlineAt <= now) {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${currentATask.id}`}))`;
+          const lockedTask=await tx.taskAssignment.findUniqueOrThrow({where:{id:currentATask.id}});
           const snapshotAt = currentATask.aDeadlineAt;
           await tx.taskAssignment.update({
             where: { id: currentATask.id },
@@ -2251,6 +2358,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
               aSubmittedAt: snapshotAt,
               aUnlockedForBAt: snapshotAt,
               bCanSubmitAt: this.gateAt(currentATask, snapshotAt),
+              ...(lockedTask.bReviewCompletedAt ? this.evidence13(lockedTask,session,'pre_unlock') : {}),
               bPostAAiLevel: this.getTaskAiLevel(config, session.currentSegmentIndex, session),
               crossUpgradeBoundaryFlag: this.hasCrossUpgradeBoundary(currentATask),
               aRemainingSeconds: 0,
@@ -2386,6 +2494,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
 
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`experiment-runtime:${sessionCode}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`draft:${currentATask.id}`}))`;
       const latest = await tx.taskAssignment.findUniqueOrThrow({ where: { id: currentATask.id } });
       if (latest.aSubmittedAt || !latest.aDeadlineAt || +latest.aDeadlineAt !== +snapshotAt) return;
       await tx.taskAssignment.update({
@@ -2394,6 +2503,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
           aSubmittedAt: snapshotAt,
           aUnlockedForBAt: snapshotAt,
           bCanSubmitAt: this.gateAt(latest, snapshotAt),
+          ...(latest.bReviewCompletedAt ? this.evidence13(latest,session,'pre_unlock') : {}),
           bPostAAiLevel: this.getTaskAiLevel(config, session.currentSegmentIndex, session),
           crossUpgradeBoundaryFlag: this.hasCrossUpgradeBoundary(currentATask),
           aRemainingSeconds: 0,
@@ -2900,9 +3010,9 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       plan,
       workSegment,
       instructionType,
-      instructionTextId: plan.instructionTextIds[segmentKey] ?? text.id,
+      instructionTextId: (session.experimentSnapshot as any)?.meeting13 ? `V3_${instructionType}` : plan.instructionTextIds[segmentKey] ?? text.id,
       instructionFamily: plan.instructionFamilies[segmentKey] ?? text.family,
-      body: text.body,
+      body: (session.experimentSnapshot as any)?.meeting13 ? reading13[instructionType] : text.body,
       durationSeconds: plan.durationSeconds || 15,
     };
   }
@@ -3304,7 +3414,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     // Actual item arrival stays continuous in both modes.
     for (const plan of plans) {
       const random = this.seededRandom(`${sessionId}:${plan.id}:jitter`);
-      const offset = segmentIndex === 0
+      const offset = sessionConfig.distributionVersion === 'formal60_v3' ? 10 + (plan.queueOrder - 1) * 20 : segmentIndex === 0
         ? (plan.queueOrder - 1) * interval + Math.floor(random * (2 * jitter + 1)) - jitter
         : arrivalSeconds(plan.queueOrder, interval, jitter, random);
       const scheduledAt = new Date(now.getTime() + offset * 1000);
@@ -3314,7 +3424,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
-    if (dispatchMode === 'batch') {
+    if (dispatchMode === 'batch' && sessionConfig.distributionVersion!=='formal60_v3') {
       const batchSizesRaw = config.sideTaskBatchSizes;
       const batchSizes = batchSizesRaw.split(',').map((s) => Number(s.trim()));
 
@@ -3547,7 +3657,8 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
         !p.exposureLogs.some((log) => log.eventType === 'side_task_answered'),
     ).length;
     const nextPlan = plans.find((p) => p.scheduledAt && p.scheduledAt > now);
-    const notificationPulse = this.buildSideTaskNotificationPulse({
+    const v3=sessionConfig.distributionVersion==='formal60_v3' && currentSegmentIndex!==0;
+    const notificationPulse = v3 ? null : this.buildSideTaskNotificationPulse({
       plans: visiblePlans,
       dispatchMode: effectiveDispatchMode,
       segmentIndex: currentSegmentIndex,
@@ -3576,6 +3687,11 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     return {
       sideTaskQueue: queue,
       sideTaskConfig: {
+        ...(v3 ? {reminders:{
+          serverAt:now.getTime(),endAt:session.currentSegmentEnds?.getTime(),
+          confirm:(session.experimentSnapshot as any).meeting13.policy[effectiveDispatchMode].confirm,
+          plans:plans.map(p=>({planId:p.id,order:p.queueOrder,at:p.scheduledAt?.getTime(),type:p.plannedReminderType})),
+        }}:{}),
         dispatchMode: effectiveDispatchMode as 'continuous' | 'batch',
         scrollDurationSec: config.sideTaskScrollDurationSec,
         holdSec: config.sideTaskHoldSec,
@@ -3900,11 +4016,20 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Caller owns both the session clock and draft locks. Snapshot before accepting a later revision.
-  private async captureReview(tx: Prisma.TransactionClient, task: TaskAssignment, states: SessionSegmentState[], participantId?: string | null) {
+  private evidence13(task:TaskAssignment,session:Session,...keys:string[]) {
+    if (!(session.experimentSnapshot as any)?.meeting13) return {};
+    const evidence={...((task.meeting13Evidence ?? {}) as Prisma.JsonObject)};
+    for(const key of keys) if(!evidence[key]) evidence[key]={
+      capturedAt:new Date().toISOString(),revision:readDraftVersions(task.draftVersions)['B:main']?.revision??0,draft:task.bDraft,
+    };
+    return {meeting13Evidence:evidence as Prisma.InputJsonObject};
+  }
+  private async captureReview(tx: Prisma.TransactionClient, task: TaskAssignment, session:Session, states: SessionSegmentState[], participantId?: string | null) {
     if (task.bReviewCompletedAt || !participantId || task.bCompletedAt) return;
     const review = bReview(task, states);
     if (!review?.bReviewThresholdAt) return;
-    const data = { bReviewCompletedAt: review.bReviewThresholdAt, bCanSubmitAt: review.bCorrectedCanSubmitAt };
+    const data = { bReviewCompletedAt: review.bReviewThresholdAt, bCanSubmitAt: review.bCorrectedCanSubmitAt,
+      ...this.evidence13(task,session,'review',...(review.bCorrectedCanSubmitAt?['pre_unlock']:[])) };
     const changed = await tx.taskAssignment.updateMany({ where: { id: task.id, bReviewCompletedAt: null }, data });
     if (!changed.count) return;
     Object.assign(task, data);

@@ -1,3 +1,6 @@
+import { MEETING13, PAPER_ORDER } from '../experiment/experiment-conditions';
+import { digest13, loadBank, parsePolicy, paper13 } from '../experiment/meeting13';
+import { chars } from '../experiment/block-paper';
 import { createHash, randomBytes } from 'crypto';
 import { ConflictException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
 import {
@@ -34,7 +37,7 @@ type InstructionType =
   | (typeof NEUTRAL_INSTRUCTION_TYPES)[number]
   | (typeof COOP_INSTRUCTION_TYPES)[number];
 type InstructionPlanSnapshot = {
-  version: 'pre_segment_instruction_v2';
+  version: 'pre_segment_instruction_v2' | 'pre_segment_instruction_v3';
   durationSeconds: number;
   orderType: 'fixed_neutral_order' | 'neutral_order' | 'theme_order';
   orderValue: string;
@@ -63,6 +66,7 @@ const COOP_SUBTYPES: Record<string, string[]> = {
 };
 
 type ExperimentSnapshot = {
+  meeting13?: {debugSeed?:string;blockIndex:number;bankHash:string;policy:ReturnType<typeof parsePolicy>};
   sideSchedule: ReturnType<typeof freezeSchedule>;
   handoffVersion: string;
   surveyRecordingVersion: string;
@@ -113,7 +117,23 @@ export class AuthService {
     private readonly conditionAssignments: ExperimentConditionAssignmentService,
   ) {}
 
-  async login(phone: string, identity?: FinanceSubmission) {
+  // PostgreSQL still serializes admission across processes. Queue locally first
+  // so waiters do not hold pool connections needed by active participants.
+  private admissionTail: Promise<void> = Promise.resolve();
+
+  async login(phone: string, identity?: FinanceSubmission, updated=true) {
+    const previous = this.admissionTail;
+    let release!: () => void;
+    this.admissionTail = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try {
+      return await this.admit(phone, identity,updated);
+    } finally {
+      release();
+    }
+  }
+
+  private async admit(phone: string, identity: FinanceSubmission|undefined,updated:boolean) {
     if (!phone) throw new ForbiddenException('请输入手机号');
     const participant = await this.prisma.participant.findUnique({ where: { phone } });
     if (!participant) {
@@ -169,6 +189,7 @@ export class AuthService {
       });
 
       if (existingSession) {
+        if(!updated&&(existingSession.experimentSnapshot as any)?.meeting13) throw new ConflictException('实验页面已更新，请刷新本页后重新登录。');
         if (existingSession.status === SessionStatus.TERMINATED) throw new ForbiddenException('本次实验已终止');
         const where = { sessionId: existingSession.id, participantId: participant.id };
         const prior = await tx.admission.findUnique({ where: { sessionId_participantId: where } });
@@ -227,6 +248,12 @@ export class AuthService {
         };
       }
 
+      if(!updated) {
+        const modernRun=scope.runId?await tx.experimentRun.findUnique({where:{id:scope.runId},select:{designVersion:true}}):null;
+        const settings=scope.mode==='manual'?await tx.experimentConfig.findUnique({where:{id:'default'}}):null;
+        if(modernRun?.designVersion===MEETING13||(settings?.experimentModeSettings as any)?.reminderPolicy)
+          throw new ConflictException('实验页面已更新，请刷新本页后重新登录。');
+      }
       const finance = await tx.financeConfig.findUnique({ where: { id: 'default' } });
       if (finance?.enabled && !identity) {
         return { identity: challenge(participant.id, { ...finance, fields: finance.fields as string[] }) };
@@ -432,14 +459,35 @@ export class AuthService {
     const conditionAssignment = config?.activeExperimentMode === 'formal' && config.activeExperimentRunId
       ? await this.conditionAssignments.claimNextSlot(tx, config.activeExperimentRunId, sessionId, session.code)
       : null;
+    const run13 = conditionAssignment ? await tx.experimentRun.findUniqueOrThrow({where:{id:conditionAssignment.experimentRunId}}) : null;
+    const debug=config?.activeExperimentMode==='manual'?((config.experimentModeSettings??{}) as Prisma.JsonObject).reminderPolicy:null;
+    const modern = run13?.designVersion === MEETING13 || !!debug;
+    const prepared=run13?.designVersion===MEETING13&&conditionAssignment
+      ? {blockIndex:conditionAssignment.blockIndex,bankHash:run13.paperBankHash!,policy:parsePolicy(run13.policySnapshot)}
+      : debug?{blockIndex:1,bankHash:(await loadBank(tx)).bankHash,policy:parsePolicy(debug),debugSeed:this.generateSeed()}:null;
+    const base = this.buildExperimentSnapshot(config, conditionAssignment,run13?.designVersion);
+    if (modern) {
+      base.instructionPlan.version='pre_segment_instruction_v3';
+      for(const i of ['1','2','3'] as const) base.instructionPlan.instructionTextIds[i]='V3_'+base.instructionPlan.instructionTypes[i];
+    }
     const experimentSnapshot = {
-      ...this.buildExperimentSnapshot(config, conditionAssignment),
+      ...base,
       presenceVersion: 'presence_v1',
       instructionVersion: 'meeting12_20261210',
       taskFormVersion: 'meeting12_20261204_rev1216',
       bTimingVersion: reviewVersion,
       sideCorrectPoints: 0.5,
       scoringRulesVersion: 'manual_20261216',
+      ...(prepared ? {
+        meeting13:prepared,
+        conditionDesignVersion:MEETING13,paperCondition:conditionAssignment?PAPER_ORDER.indexOf(conditionAssignment.experimentCondition)+1:null,
+        sideSchedule:{...base.sideSchedule,version:'formal60_v3',workDurationMinutes:20,sideTaskContinuousIntervalSec:20,sideTaskContinuousJitterSec:0},
+        sideCorrectPoints:1,scoringRulesVersion:'manual_20261231',sidePairingVersion:'pair13_v1',
+        attentionRegime:base.sideDispatchMode==='batch'?'attention_protection':'high_frequency',
+        collabSetting:base.narrativeGroup==='coop_narrative'?'info_collab':'neutral',
+        taskFormVariant:base.narrativeGroup==='coop_narrative'?{A:'48B',B:'48D'}:{A:'48A',B:'48C'},
+        taskFormVersion:'meeting13_48_v1',instructionVersion:'meeting13_42ef',aiWelcomeVersion:'meeting13_ai_welcome_v1',
+      }:{}),
     };
     if (experimentSnapshot.aiEnabled) {
       const ai = await tx.aiSettings.upsert({ where: { id: 'default' }, create: { id: 'default' }, update: {} });
@@ -574,6 +622,8 @@ export class AuthService {
     const segmentThemes: (string | null)[] =
       narrativeGroup === 'coop_narrative' ? [themeOrder[0] ?? null, themeOrder[1] ?? null, themeOrder[2] ?? null] : [null, null, null];
 
+    const prepared=experimentSnapshot.meeting13;
+    const planned=prepared?60:40;
     // 2. Create SideTaskSessionConfig
     await sidetaskTx.sideTaskSessionConfig.create({
       data: {
@@ -584,17 +634,39 @@ export class AuthService {
         segment1Theme: segmentThemes[0],
         segment2Theme: segmentThemes[1],
         segment3Theme: segmentThemes[2],
-        segment1PlannedCount: 40,
-        segment2PlannedCount: 40,
-        segment3PlannedCount: 40,
+        segment1PlannedCount: planned,
+        segment2PlannedCount: planned,
+        segment3PlannedCount: planned,
         newsSequenceSeed: experimentSnapshot.seeds.newsOrderSeed,
-        distributionVersion: 'v1',
+        distributionVersion: prepared ? 'formal60_v3' : 'v1' ,
       },
     });
 
     // 3. For each formal work segment (workSegment 1/2/3 → segmentIndex 1/3/5)
     // Practice round intentionally has no side-task queue.
 
+    if (prepared) {
+      const bank=await loadBank(tx);
+      if(bank.bankHash!==prepared.bankHash) throw new ForbiddenException('题库变更');
+      const lookup=new Map(bank.items.map(q=>[q.itemCode,q]));
+      const papers=prepared.debugSeed?[1,2,3].map(i=>paper13(bank,'',prepared.debugSeed!,1,i)):await tx.blockPaper.findMany({where:{runId:experimentSnapshot.experimentRunId!,blockIndex:prepared.blockIndex},orderBy:{segmentIndex:'asc'}});
+      if(papers.length!==3) throw new ForbiddenException('缺卷');
+      const rule=prepared.policy[dispatchMode];
+      const data=papers.flatMap((paper,i)=>{
+        if(paper.segmentIndex!==i+1 || paper.bankHash!==bank.bankHash || digest13(paper.slots)!==paper.digest || !Array.isArray(paper.slots) || paper.slots.length!==60) throw new ForbiddenException('卷校验失败');
+        return paper.slots.map((slot,j)=>{
+          const pair=slot as {neutral:string;collab:string;shared:boolean};
+          const coop=narrativeGroup==='coop_narrative';
+          const item=lookup.get(coop?pair.collab:pair.neutral);
+          if(!item || item.workSegment!==i+1) throw new ForbiddenException('题目失效');
+          const order=j+1;
+          return {sessionId,segmentIndex:i*2+1,itemId:item.id,queueOrder:order,dispatchMode,narrativeGroup,
+            slotRole:pair.shared?'shared_neutral':coop?'complementarity':'extra_neutral',itemCharCount:chars(item),itemSnapshot:item,
+            plannedReminderType:rule.modal.includes(order)?'modal':rule.ticker.includes(order)?'ticker':'silent'};
+        });
+      });
+      await tx.sideTaskPlan.createMany({data});return;
+    }
     const usedItemCodes = new Set<string>();
 
     for (let workSegment = 1; workSegment <= 3; workSegment++) {
@@ -693,6 +765,7 @@ export class AuthService {
   private buildExperimentSnapshot(
     config: ExperimentConfig | null,
     conditionAssignment: Awaited<ReturnType<ExperimentConditionAssignmentService['claimNextSlot']>> | null,
+    version?:string,
   ): ExperimentSnapshot {
     const mode = this.normalizeExperimentMode(config?.activeExperimentMode);
     const settings = this.normalizeExperimentModeSettings(config?.experimentModeSettings);
@@ -712,7 +785,7 @@ export class AuthService {
 
     if (mode === 'formal') {
       if (!conditionAssignment) throw new ForbiddenException('正式实验局尚未激活');
-      const definition = experimentConditionDefinition(conditionAssignment.experimentCondition);
+      const definition = experimentConditionDefinition(conditionAssignment.experimentCondition,version);
       const aiLevel = definition.aiCondition === 'ADVANCED'
         ? AiLevel.ADVANCED
         : definition.aiCondition === 'BASIC'

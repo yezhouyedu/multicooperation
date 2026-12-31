@@ -3,7 +3,7 @@ import type { ExperimentConfig } from '@prisma/client';
 
 export function freezeSchedule(config: Partial<ExperimentConfig> | null) {
   const schedule = {
-    version: 'formal40_v2',
+    version: 'formal40_v2' as string,
     workDurationMinutes: config?.workDurationMinutes ?? 20,
     sideTaskContinuousIntervalSec: config?.sideTaskContinuousIntervalSec ?? 30,
     sideTaskContinuousJitterSec: config?.sideTaskContinuousJitterSec ?? 5,
@@ -31,6 +31,7 @@ export function freezeSchedule(config: Partial<ExperimentConfig> | null) {
 
 export function scheduleSnapshot(snapshot: unknown) {
   const schedule = (snapshot as { sideSchedule?: ReturnType<typeof freezeSchedule> } | null)?.sideSchedule;
+  if(schedule?.version === 'formal60_v3') return schedule;
   return schedule?.version === 'formal40_v2' ? schedule : null;
 }
 

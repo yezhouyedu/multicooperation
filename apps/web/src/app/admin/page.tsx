@@ -8,7 +8,7 @@ import { CompanyMaterialPanel } from '@/components/company-material-panel';
 import { adminFetch, clearAdminToken, hasAdminToken, loginAdmin } from '@/lib/admin-auth';
 import type { CompanyData } from '@/lib/session-runtime';
 import { ArrowDown, ArrowUp, Pause, Play, RefreshCw, Trash2, Upload } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 const serverBaseUrl = process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001';
 const rawFetch = globalThis.fetch.bind(globalThis);
@@ -936,12 +936,24 @@ const FORMAL_CONDITIONS = [
 
 function ExperimentRunPanel({ activeMode, onChanged }: { activeMode: ExperimentMode; onChanged: () => Promise<void> }) {
   const [runs, setRuns] = useState<ExperimentRunSummary[]>([]);
+  const [rules,setRules]=useState([
+    {key:'continuous',label:'高频',modal:'4,12,19,27,34,42,49,57',ticker:Array.from({length:60},(_,i)=>i+1).filter(i=>![4,12,19,27,34,42,49,57].includes(i)).join(','),confirm:false},
+    {key:'batch',label:'保护',modal:'4',ticker:'38',confirm:true},
+  ]);
+  const manualInitialized=useRef(false);
+  const orders=(s:string)=>s.trim()?s.split(/[,，]/).map(Number):[];
+  const policy=Object.fromEntries(rules.map(r=>[r.key,{modal:orders(r.modal),ticker:orders(r.ticker),confirm:r.confirm}]));
+  const invalid=Object.values(policy).some(r=>{
+    const all=[...r.modal,...r.ticker];
+    return new Set(all).size!==all.length || all.some(n=>!Number.isInteger(n)||n<1||n>60);
+  });
   const [name, setName] = useState('');
   const [status, setStatus] = useState('');
 
   async function loadRuns() {
-    const data = await fetchJsonWithRetry<{ runs: ExperimentRunSummary[] }>(`${serverBaseUrl}/admin/experiment-runs`);
+    const data = await fetchJsonWithRetry<{ manualPolicy?:Record<string,{modal:number[];ticker:number[];confirm:boolean}>;runs: ExperimentRunSummary[] }>(`${serverBaseUrl}/admin/experiment-runs`);
     setRuns(data.runs);
+    if(data.manualPolicy&&!manualInitialized.current) {manualInitialized.current=true;setRules(old=>old.map(r=>{const saved=data.manualPolicy?.[r.key];return saved?{...r,modal:saved.modal.join(','),ticker:saved.ticker.join(','),confirm:saved.confirm}:r;}));}
   }
 
   useEffect(() => { void loadRuns(); }, []);
@@ -1005,7 +1017,20 @@ function ExperimentRunPanel({ activeMode, onChanged }: { activeMode: ExperimentM
 
       <div className="flex flex-wrap gap-2">
         <input value={name} onChange={(event) => setName(event.target.value)} placeholder="实验局名称" className="min-w-64 rounded border border-[#d9dce1] px-3 py-2 text-sm" />
-        <button type="button" onClick={() => void action('experiment-runs', { name })} className="rounded bg-[#1e80ff] px-3 py-2 text-sm font-semibold text-white">创建实验局并生成60个区组</button>
+        <div className="w-full text-sm">v2 · 每段60题，首题10秒，间隔20秒。创建后锁定本局配置。
+          {rules.map(r=><fieldset className="my-2 rounded border p-2" key={r.key}>
+            <legend>{r.label}</legend>
+            {(['modal','ticker'] as const).map(k=><label key={k} className="block">
+              {k==='modal'?'强弹':'滚动'}题序
+              <input className="mx-2 w-1/2 border p-1" value={r[k]} onChange={e=>setRules(rules.map(v=>v===r?{...r,[k]:e.target.value}:v))}/>
+              {orders(r[k]).length}次 · {orders(r[k]).map(n=>10+(n-1)*20).join('、')} 秒
+            </label>)}
+            <label><input type="checkbox" checked={r.confirm} onChange={e=>setRules(rules.map(v=>v===r?{...r,confirm:e.target.checked}:v))}/>主动切换确认</label>
+          </fieldset>)}
+          {invalid && <p role="alert">同一档题序必须为1至60的整数，不能重复或交叉。</p>}
+        </div>
+        <button type="button" disabled={invalid} className="rounded border px-3 py-2 text-sm" onClick={()=>void action('manual-reminders',{policy})}>保存手动调试配置（仅新配对）</button>
+        <button type="button" disabled={invalid || status==='处理中...'} onClick={() => void action('experiment-runs', { name,policy })} className="rounded bg-[#1e80ff] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">创建实验局并生成60个区组</button>
         <button type="button" onClick={() => void loadRuns()} className="rounded border border-[#d9dce1] p-2" title="刷新"><RefreshCw size={16} /></button>
         {status ? <span className="self-center text-xs text-[#4e5969]">{status}</span> : null}
       </div>
@@ -1014,7 +1039,7 @@ function ExperimentRunPanel({ activeMode, onChanged }: { activeMode: ExperimentM
         {runs.map((run) => (
           <div key={run.id} className="grid gap-3 border-b border-[#eaecf0] py-3 lg:grid-cols-[1fr_auto]">
             <div>
-              <div className="flex flex-wrap items-center gap-2 text-sm"><strong>{run.name}</strong><span className="text-[#86909c]">{run.code}</span><span>{run.status === 'ACTIVE' ? '正在分配' : run.status === 'CLOSED' ? '已暂停' : '未启动'}</span></div>
+              <div className="flex flex-wrap items-center gap-2 text-sm"><strong>{run.name}</strong><span>{run.designVersion}</span><span className="text-[#86909c]">{run.code}</span><span>{run.status === 'ACTIVE' ? '正在分配' : run.status === 'CLOSED' ? '已暂停' : '未启动'}</span></div>
               <div className="mt-1 text-xs text-[#4e5969]">区组 {run.progress.currentBlockIndex}，已领取 {run.progress.claimedInCurrentBlock}/9；累计分配 {run.progress.assigned}，关联 Session {run.progress.sessionCount}，完成 {run.progress.completed}，队列剩余 {run.progress.available}</div>
               <div className="mt-1 text-xs text-[#86909c]">{FORMAL_CONDITIONS.map(([, condition]) => `${condition}: ${run.progress.byCondition[condition] ?? 0}`).join('  ·  ')}</div>
             </div>

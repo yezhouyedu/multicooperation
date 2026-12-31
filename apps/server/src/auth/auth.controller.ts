@@ -13,11 +13,11 @@ export class AuthController {
   }
 
   @Post('login')
-  login(@Body() body: { phone: string; identity?: FinanceSubmission; admissionVersion?: number },
+  login(@Body() body: { phone: string; identity?: FinanceSubmission; admissionVersion?: number;meeting13Client?:boolean },
     @Headers('origin') origin?: string) {
     // A browser that loaded the previous page cannot renew the new waiting-room lease.
     if (origin && body.admissionVersion !== 1)
       throw new ConflictException('实验页面已更新，请刷新本页后重新登录。');
-    return this.authService.login(typeof body.phone === 'string' ? body.phone.trim() : '', body.identity);
+    return this.authService.login(typeof body.phone === 'string' ? body.phone.trim() : '', body.identity,!origin||body.meeting13Client===true);
   }
 }

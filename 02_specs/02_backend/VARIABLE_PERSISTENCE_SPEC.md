@@ -1,5 +1,10 @@
 # VARIABLE_PERSISTENCE_SPEC.md
 
+> 第十三次会议｜本地已实现并完成隔离库全流程验收，尚未部署生产（待新版测试题与正式后问卷合入后统一上线）。范围与限制见 docs/plans/2026-12-31-meeting13-overhaul/implementation.md。
+
+ExperimentRun 固定条件及提醒策略，BlockPaper 按局、区组、段存卷，SideTaskPlan 冻结题目；ResearchReceipt 按局、人、事件幂等，ReadingCredit 按局、人、工作段累计，TaskAssignment.meeting13Evidence 保留各节点草稿与版本。新增字段缺失不可自动填 0。
+
+
 ## 2026-12-17 晚 任务2写入
 
 `SideTaskExposureLog.deduplicationKey=side-task-answer:<participantId>:<planId>`，与 `ExperimentEvent` 在同一事务创建，历史先查已有行。重试读首份答案，首次校验配对、工作段、截止、计划与选项。展示接口不能写答案。浏览器缓存原点击快照，服务端未确认不标完成。面板事件 payload.visitId 串联进出，无迁移、无历史回写。数据解释见[手册](../04_pre_deploy/数据库文件夹手册.md)。

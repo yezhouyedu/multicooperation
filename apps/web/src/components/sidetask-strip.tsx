@@ -1,5 +1,6 @@
 'use client';
 import { participantFetch } from '@/lib/participant-fetch';
+import { ReminderEntry } from './reminder-entry';
 
 import { AiChatPanel } from '@/components/ai-chat-panel';
 import { CaptureRegion, type CaptureRegionHandle } from '@/components/capture-region';
@@ -23,6 +24,7 @@ type Props = {
   sessionCode: string;
   participantId?: string;
   role: 'A' | 'B';
+  meeting13?: boolean;
   aiLevel?: 'BASIC' | 'ADVANCED';
   aiEnabled?: boolean;
   sideTaskQueue: QueueItem[];
@@ -39,6 +41,7 @@ export function SideTaskStrip({
   sessionCode,
   participantId,
   role,
+  meeting13,
   aiLevel = 'BASIC',
   aiEnabled = true,
   sideTaskQueue,
@@ -59,8 +62,9 @@ export function SideTaskStrip({
     if (next) setSelectedPlanId(current => current === id ? next : current);
   }, []);
   const saves = useAnswerQueue(serverBaseUrl, sessionCode, participantId, segmentIndex, confirm);
+  const visitRef=useRef('');
   const close = useSideVisit(sessionCode, participantId, role, segmentIndex, expanded && phase === 'formal',
-    { taskAssignmentId, companyId, sideTaskPlanId: selectedPlanId ?? sideTaskQueue.find(i => !i.answered && !confirmedAnswers[i.planId])?.planId });
+    { visitRef,taskAssignmentId, companyId, sideTaskPlanId: selectedPlanId ?? sideTaskQueue.find(i => !i.answered && !confirmedAnswers[i.planId])?.planId });
   const returnMain = useCallback((source: string) => {
     close.current(source);
     window.dispatchEvent(new CustomEvent('timestamp-anchor', { detail: { anchorType: 'side_return' } }));
@@ -491,14 +495,18 @@ export function SideTaskStrip({
 
   return (
     <>
+      {meeting13 && phase==='formal' && participantId ? <ReminderEntry visitRef={visitRef} key={`${sessionCode}:${participantId}:${segmentIndex}`}
+        config={sideTaskConfig.reminders} participantId={participantId} segment={segmentIndex} code={sessionCode}
+        taskAssignmentId={taskAssignmentId} companyId={companyId}
+        pending={realPendingCount} expanded={expanded} open={openPanel} /> :
       <section className="relative z-20 flex h-12 shrink-0 items-center overflow-hidden border-b border-blue-200 bg-blue-50/60 px-4">
         <button
           type="button"
           onClick={openPanel}
           data-tutorial-anchor="sidetask-toggle"
-          className="mr-4 rounded-md bg-[#ef4444] px-4 py-1.5 text-sm font-bold text-white shadow-sm transition hover:bg-red-600"
+          className={meeting13?'mr-4 rounded-md border border-gray-300 bg-gray-50 px-4 py-1.5 text-sm text-gray-800':'mr-4 rounded-md bg-[#ef4444] px-4 py-1.5 text-sm font-bold text-white shadow-sm transition hover:bg-red-600'}
         >
-          {sideTaskConfig.pendingLabel} ({realPendingCount})
+          {meeting13?'任务 2':`${sideTaskConfig.pendingLabel} (${realPendingCount})`}
         </button>
 
         {!expanded && saveStatus}
@@ -513,7 +521,7 @@ export function SideTaskStrip({
             【{tickerMessage}】
           </button>
         </div>
-      </section>
+      </section>}
 
       {expanded ? (
         <div className="side-panel-backdrop fixed inset-0 z-50 bg-[#f0f2f5]">
@@ -541,7 +549,7 @@ export function SideTaskStrip({
                 onTaskVisibleChange={setTaskVisible}
                 aiPane={
                   participantId ? (
-                    <AiChatPanel
+                    <AiChatPanel meeting13={meeting13}
                       sessionCode={sessionCode}
                       participantId={participantId}
                       role={role}
@@ -552,7 +560,7 @@ export function SideTaskStrip({
                       phase={phase}
                       segmentIndex={segmentIndex}
                       aiLevel={aiLevel}
-                      onScreenshot={() => captureRegionRef.current?.startCapture()}
+                      onScreenshot={phase === 'formal' && aiEnabled && aiLevel === 'ADVANCED' ? () => captureRegionRef.current?.startCapture() : undefined}
                     />
                   ) : (
                     <div className="p-4 text-sm text-[#86909c]">缺少参与者信息</div>

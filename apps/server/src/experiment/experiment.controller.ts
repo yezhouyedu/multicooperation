@@ -103,6 +103,16 @@ export class ExperimentController {
     );
   }
 
+  @Post('session/:code/receipts')
+  receipts(@Param('code') code:string,@Body() body:{participantId:string;segmentIndex:number;claim?:string;events:unknown[]}) {
+    return this.experimentService.receipts(code.toUpperCase(),body);
+  }
+
+  @Post('session/:code/pre-segment-instruction/pulse')
+  pulse(@Param('code') code:string,@Body() body:{participantId:string;segment:number;epoch:string;seq:number;elapsed:number;visible:boolean}) {
+    return this.experimentService.readingPulse(code.toUpperCase(),body.participantId,body);
+  }
+
   @Post('session/:code/pre-segment-instruction/open')
   openPreSegmentInstruction(
     @Param('code') code: string,

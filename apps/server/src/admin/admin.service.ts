@@ -98,8 +98,10 @@ export class AdminService {
     return value;
   }
 
-  async createExperimentRun(name?: string) {
-    return { ok: true, run: await this.conditionAssignments.createRun(name) };
+  async saveDebugPolicy(policy:unknown){return this.conditionAssignments.saveDebugPolicy(policy);}
+
+  async createExperimentRun(name?: string, policy?:unknown) {
+    return { ok: true, run: await this.conditionAssignments.createRun(name,policy) };
   }
 
   async activateExperimentRun(runId: string) {
@@ -115,7 +117,8 @@ export class AdminService {
   }
 
   async getExperimentRuns() {
-    return { ok: true, runs: await this.conditionAssignments.listRuns() };
+    const config=await this.prisma.experimentConfig.findUnique({where:{id:'default'}});
+    return { ok: true, manualPolicy:((config?.experimentModeSettings??{}) as Prisma.JsonObject).reminderPolicy, runs: await this.conditionAssignments.listRuns() };
   }
 
   async useManualExperimentMode() {
@@ -417,7 +420,9 @@ export class AdminService {
       this.normalizeAiLevels(input.segmentAiLevels);
     const activeExperimentMode = this.normalizeExperimentMode(input.activeExperimentMode);
     if (current && current.activeExperimentMode!==activeExperimentMode) await rotateQueue(tx,'mode_changed');
-    const experimentModeSettings = this.normalizeExperimentModeSettings(input.experimentModeSettings);
+    const previous=(current?.experimentModeSettings??{}) as Prisma.JsonObject;
+    const experimentModeSettings = {...this.normalizeExperimentModeSettings(input.experimentModeSettings),
+      ...(previous.reminderPolicy?{reminderPolicy:previous.reminderPolicy}:{})};
     const instructionBlocks = this.normalizeInstructionBlocks(input.instructionBlocks);
 
     const config = await tx.experimentConfig.upsert({

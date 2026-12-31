@@ -52,6 +52,16 @@ const companyKey = [...participantKey, 'taskAssignmentId'];
 function table(name: string, key: string[], fields: Record<string, string>) {
   return { name: name + '.csv', key, fields };
 }
+function columns(names:string,description:string) {
+  return Object.fromEntries(names.trim().split(/\s+/).map(k=>[k,description]));
+}
+const reminderCounts=Object.fromEntries(['modal','ticker'].flatMap(type=>['Planned','Shown','Skipped','Unknown'].map(state=>
+  [`${type}${state}Count`,`${type} ${state} 次数；未开始为空，缺回执未知`])));
+const nodes=Object.fromEntries(['review','preUnlock','preViewA','final'].flatMap(node=>[
+  ...['At','Revision','ImportantOpportunityCount','ImportantRiskCount','Decision','Confidence','Material1Conflict'].map(field=>[node+field,`${node} 节点 ${field}`]),
+  ...['Own','Mentioned','Other'].flatMap(source=>['Opportunity','Risk'].flatMap(direction=>
+    ['Ids','ZeroSelected','Unanswered','Count'].map(field=>[node+source+direction+field,`${node} ${source} ${direction} ${field}，未答不等于零`]))),
+]));
 export const schema = {
   teams: table('01_团队信息', ['sessionCode'], {
     presenceVersion: '配对后连接监测版本，旧局空', preFormalTerminated: '首次工作前经管理员确认终止',
@@ -170,7 +180,39 @@ export const schema = {
   quality: table('11_数据质量', [...participantKey, 'flag', 'reference'], {
     ...person, flag: '复核代码', reference: '任务/请求/阶段等定位键', detail: '复核说明，不自动剔除',
   }),
+  reminders:table('12_任务2提醒与确认',[...participantKey,'recordKind','recordId'],{
+    ...person,...segment,...task,recordKind:'modal/ticker 为系统计划，entry 为主动入口',recordId:'计划ID或入口ID',
+    planId:'系统计划键',queueOrder:'本段题序',plannedAt:'服务端计划时点',shownAt:'绘制回执客户端时刻',
+    resolvedAt:'操作客户端时刻',durationMs:'页面单调钟决策耗时',visibleMs:'可见累计，缺报留空',
+    shown:'1有绘制回执，0明确跳过，空未知；许可不等于展示',skipReason:'明确跳过原因',
+    outcomeGroup:'结果分组',outcomeDetail:'具体操作',entrySource:'入口来源',entryId:'主动入口键',confirmId:'切换确认键',
+    reminderId:'关联提醒键',pendingCountAtShow:'展示时待答数',pendingCountAtClick:'点击时待答数',
+    aiStreamingAtShow:'展示时AI是否输出',switchId:'实际切换键',restartDelayMs:'关闭至首次主线有效行为',
+    restartDelayIncludingMaterialMs:'含主动材料的恢复间隔',recoveryCensorReason:'右删失原因',
+  }),
 };
+
+Object.assign(schema.teams.fields,columns('conditionDesignVersion paperCondition attentionRegime collabSetting taskFormVariant taskFormVersion aiWelcomeVersion','配对冻结版本与处理条件，旧局留空'));
+Object.assign(schema.participants.fields,reminderCounts,columns('laterCount goCount entryCount confirmEnterCount confirmStayCount confirmUnselectedCount materialActionCount','个人实际回执计数'));
+Object.assign(schema.segments.fields,reminderCounts,{creditedMs:'服务端确认阅读毫秒'});
+Object.assign(schema.a.fields,{handoffMemo:'交接备注原文',cluesMentionOrdinary:'依据中出现普通，仅词面',cluesMentionImportant:'依据中出现重要，仅词面',taskFormVariant:'A表版本'});
+Object.assign(schema.b.fields,nodes,{meeting13Evidence:'B四节点原始记录，空草稿保留'});
+Object.assign(schema.collaboration.fields,nodes,{meeting13Evidence:'B四节点原始记录，空草稿保留'});
+Object.assign(schema.side.fields,columns('pairedItemCode slotRole itemCharCount plannedReminderType reminderShown reminderSkipReason modalChoice sideCorrectPoints','v2配题、展示证据及正确分值；静默不算跳过'));
+Object.assign(schema.ai.fields,{aiWelcomeVersion:'纯前端欢迎卡版本'});
+Object.assign(schema.switches.fields,columns('entrySource entryId reminderId confirmId restartDelayIncludingMaterialMs recoveryCensorReason','关联入口与恢复窗口'));
+Object.assign(schema.surveys.fields,{conditionDesignVersion:'条件设计版本'});
+Object.assign(schema.quality.fields,{conditionDesignVersion:'条件设计版本'});
+
+const treatment13 = columns('conditionDesignVersion paperCondition attentionRegime collabSetting taskFormVersion taskFormVariant sidePairingVersion sideCorrectPoints instructionVersion aiWelcomeVersion scoringRulesVersion bankHash policyHash','第十三次设计：冻结配置和版本，旧版新增字段空');
+Object.assign(schema.teams.fields,treatment13);
+Object.assign(schema.participants.fields,treatment13);
+Object.assign(schema.segments.fields,columns('laterCount goCount entryCount confirmEnterCount confirmStayCount confirmUnselectedCount materialActionCount paperDigest sharedCount exclusiveCount totalChars hiddenCount','分段统计，未启动不补零'));
+for(const table of [schema.b,schema.collaboration]) Object.assign(table.fields,{
+  changedSinceUnlock:'开放前到提交发生字段变化，缺任一节点留空',changedFieldCount:'六栏、重要机会、重要风险、建议、信心共十项',
+  firstMaterialsAt:'首次查看 A 原件服务端时间',firstMaterialsRevision:'首次查看原件时草稿版本',
+});
+Object.assign(schema.ai.fields,{captureAllowed:'正式工作且强AI才有截图权限'});
 
 function cell(value: unknown) {
   if (value == null) return '';
@@ -201,7 +243,7 @@ export class ResearchTables {
     const dir = join(root, 'analysis');
     await mkdir(dir, { recursive: true });
     const counts: Record<string, number> = {};
-    const dictionary = ['# 科研分析表 v7', '', '先按01的excludeTeamForExit排除整组，再查11复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除排队、登录、连接与等待、08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。'];
+    const dictionary = ['# 科研分析表 v8', '', '先按01的excludeTeamForExit排除整组，再查11复核项。UTF-8 BOM；标识与手机按文本导入。空白非零，布尔 1/0，At 为 UTC，Ms 毫秒，Seconds 秒。可能触发公式的文本前加英文单引号，原文以 JSON 为准。除排队、登录、连接与等待、08、10 的阶段标识和显式测试字段外，行为统计只算正式轮。不要把不同粒度的明细直接相乘。12按参与者与计划或入口汇总，未知不可当作未显示。'];
     for (const [id, { name, fields, key }] of Object.entries(schema)) {
       const lines = this.data.get(id as keyof typeof schema)?.lines ?? [];
       counts[name] = lines.length;

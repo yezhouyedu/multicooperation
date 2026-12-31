@@ -435,6 +435,13 @@ function PdfMaterialViewer({ material }: { material: MaterialItem }) {
     const viewport = viewportRef.current;
     if (!viewport || numPages === 0) return;
 
+    let lastPage=1;
+    let userUntil=0;
+    function markUser(event:Event) {
+      if(event.isTrusted) userUntil=performance.now()+800;
+    }
+    const actions=['wheel','pointerdown','touchmove','keydown'];
+    for(const name of actions) viewport.addEventListener(name,markUser,{passive:true});
     function onScroll() {
       const currentViewport = viewportRef.current;
       if (!currentViewport) return;
@@ -454,12 +461,19 @@ function PdfMaterialViewer({ material }: { material: MaterialItem }) {
         }
       });
 
+      if(lastPage!==closest && performance.now()<=userUntil) {
+        window.dispatchEvent(new CustomEvent('meeting13-material',{detail:{materialId:material.id,actionType:'pdf',pageNumber:closest}}));
+      }
+      lastPage=closest;
       setCurrentInView(closest);
     }
 
     viewport.addEventListener('scroll', onScroll, { passive: true });
-    return () => viewport.removeEventListener('scroll', onScroll);
-  }, [numPages, viewportRef]);
+    return () => {
+      viewport.removeEventListener('scroll', onScroll);
+      for(const name of actions) viewport.removeEventListener(name,markUser);
+    };
+  }, [numPages, viewportRef,material.id]);
 
   return (
     <div className="flex h-full min-h-[360px] flex-col rounded-xl border border-[#e5e6eb] bg-white">
@@ -932,7 +946,8 @@ export const CompanyMaterialPanel = forwardRef<
     );
 
     return (
-      <div ref={captureRootRef} className="relative h-full">
+      <div ref={captureRootRef} className="relative h-full" data-active-material={activeItemKey??items[0]?.key}
+        data-a-materials={JSON.stringify(appendMaterials.map(m=>m.id))}>
         <MaterialTabs items={items} activeKey={activeItemKey} onActiveChange={onActiveItemChange} />
         {captureMode ? (
           <div

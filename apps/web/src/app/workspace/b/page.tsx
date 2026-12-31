@@ -308,7 +308,7 @@ export default function WorkspaceBPage() {
           onQuit={runtime?.phase === 'formal_work' && !sideTaskExpanded && !['SELF_DROPPED', 'STOP_AFTER_A_DROPOUT'].includes(runtime.onlineIntegrity.outcome) ? requestExperimentQuit : undefined}
         />
         {bootstrap && runtime ? (
-          <SideTaskStrip
+          <SideTaskStrip meeting13={runtime.meeting13}
             onExpandedChange={setSideTaskExpanded}
             sessionCode={bootstrap.sessionCode}
             participantId={bootstrap.participantId}
@@ -358,7 +358,7 @@ export default function WorkspaceBPage() {
                 />
               }
               sidebarTitle="参考材料"
-              onSidebarCapture={() => materialPanelRef.current?.startCapture()}
+              onSidebarCapture={runtime.phase === 'formal_work' && runtime.aiEnabled && runtime.aiLevel === 'ADVANCED' ? () => materialPanelRef.current?.startCapture() : undefined}
               taskPane={
                 <div className="flex h-full min-h-0 flex-col">
                   <div className="flex shrink-0 items-center justify-between gap-4 border-b border-[#e5e6eb] px-5 py-3 text-xs text-[#86909c]">
@@ -382,7 +382,7 @@ export default function WorkspaceBPage() {
                   </div>
                   <ScopedZoomSurface className="no-scrollbar min-h-0 flex-1 overflow-y-auto" contentClassName="min-h-full">
                     {bootstrap ? (
-                      <BTaskEditor
+                      <BTaskEditor variant={runtime.bForm13} access={runtime.aInfoUnlocked}
                         sessionCode={bootstrap.sessionCode}
                         participantId={bootstrap.participantId}
                         taskId={runtime.currentTask.id}
@@ -399,7 +399,7 @@ export default function WorkspaceBPage() {
               aiPane={
                 bootstrap ? (
                   <ScopedZoomSurface className="h-full overflow-hidden" contentClassName="h-full">
-                    <AiChatPanel
+                    <AiChatPanel meeting13={runtime.meeting13}
                       sessionCode={bootstrap.sessionCode}
                       participantId={bootstrap.participantId}
                       role="B"
@@ -417,7 +417,7 @@ export default function WorkspaceBPage() {
                             ? '测试轮仅用于熟悉任务流程，AI助手将在正式任务开始后启用'
                             : undefined
                       }
-                      onScreenshot={() => materialPanelRef.current?.startCapture()}
+                      onScreenshot={runtime.phase === 'formal_work' && runtime.aiEnabled && runtime.aiLevel === 'ADVANCED' ? () => materialPanelRef.current?.startCapture() : undefined}
                     />
                   </ScopedZoomSurface>
                 ) : (

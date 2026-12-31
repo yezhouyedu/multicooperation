@@ -1,3 +1,4 @@
+import { digest13 } from '../experiment/meeting13';
 import { admissionVariables } from '../auth/admission';
 import { sideTiming } from './side-timing';
 import type { Presence } from '../experiment/presence';
@@ -144,6 +145,12 @@ export class ExportService {
       const exportId = `export_${stamp}_${jobId.slice(-6)}`;
       const outputDir = resolve(this.storage.exportsRoot, exportId);
       const sessions = await this.loadSessions(scope);
+      const runIds=[...new Set(sessions.flatMap(s=>s.experimentRunId&&this.parseObject(s.experimentSnapshot).meeting13?[s.experimentRunId]:[]))];
+      const papers=runIds.length?await this.prisma.blockPaper.findMany({where:{runId:{in:runIds}}}):[];
+      for(const s of sessions){
+        const {blockIndex}=this.parseObject(this.parseObject(s.experimentSnapshot).meeting13);
+        if(blockIndex) Object.assign(s,{papers13:papers.filter(p=>p.runId===s.experimentRunId&&p.blockIndex===blockIndex)});
+      }
       const companies = await this.prisma.company.findMany({
         orderBy: { sortOrder: 'asc' },
       });
@@ -156,7 +163,7 @@ export class ExportService {
       const counts = await analysis.write(outputDir);
       await this.storage.writeJson(join(outputDir, 'manifest.json'), {
         schemaVersion: 2,
-        analysis: { schemaVersion: 7, counts, dictionary: 'analysis/字段字典.md' },
+        analysis: { schemaVersion: 8, counts, dictionary: 'analysis/字段字典.md' },
         aiConfigs: await this.archivePrompts(outputDir, sessions),
         exportId,
         exportedAt: startedAt.toISOString(),
@@ -216,6 +223,8 @@ export class ExportService {
       where,
       orderBy: { createdAt: 'asc' },
       include: {
+        researchReceipts:{orderBy:[{receivedAt:'asc'},{eventId:'asc'}]},
+        readingCredits:true,
         presence: true,
         admissions:{select:{participantId:true,round:true,enteredAt:true,endedAt:true,reason:true,attempts:true,
           expirations:true,version:true,blocked:true,rejected:true}},
@@ -300,7 +309,8 @@ export class ExportService {
     const meta = this.buildSessionMetadata(session);
     const unlinkedAiMessages = this.unlinkedAiCount(session);
     analysis.add('teams', {
-      ...this.parseObject(session.experimentSnapshot), ...meta, ...meta.qualityFlags, ...team,
+      ...this.parseObject(session.experimentSnapshot),
+      ...this.conditions13(session), ...meta, ...meta.qualityFlags, ...team,
       pairComplete: participants.length === 2, unlinkedAiMessages,
       experimentRunId: session.experimentRunId, experimentMode: session.experimentMode,
       upgradeCohort: session.upgradeCohort ?? this.snapshotValue(session, 'upgradeCohort'),
@@ -319,6 +329,7 @@ export class ExportService {
       const record = this.buildCompanyMetadata(session, task, 'B');
       const assigned = this.bAssignedAtDate(session, task.id);
       analysis.add('collaboration', {
+        ...this.nodes13(task),
         ...team, ...record.company, ...record.task, ...record.timing, aTouched, bTouched,
         aWorkSegment: this.workSegmentFromSegmentIndex(this.taskFirstSeenSegment(session, task, 'A')),
         bWorkSegment: record.task.workSegmentFirstSeen,
@@ -431,9 +442,15 @@ export class ExportService {
       timestamps,
     );
     await this.writeSideTasks(participantDir, session, participant.id);
+    if(this.parseObject(session.experimentSnapshot).meeting13)
+      await this.storage.writeJsonl(join(participantDir,'events','receipts.jsonl'),
+        session.researchReceipts.filter(e=>e.participantId===participant.id));
     await this.storage.writeJsonl(
       join(participantDir, 'events', 'events.jsonl'),
       [
+        ...(this.parseObject(session.experimentSnapshot).meeting13?session.researchReceipts.filter(e=>e.participantId===participant.id)
+          .map(e=>({eventId:e.eventId,source:'research_receipt',eventType:e.kind,segmentIndex:e.segmentIndex,
+            serverTime:e.receivedAt.toISOString(),clientTime:e.clientAt?.toISOString(),payload:e.body})):[]),
         ...participantEvents.map((event) => ({
           eventId: event.id,
           source: 'experiment_event',
@@ -1285,7 +1302,16 @@ export class ExportService {
     const quiz = session.questionnaireAnswers.filter(row => row.participantId === participantId && row.phase === 'PRACTICE')
       .map(row => this.parseObject(row.answers).passed);
     return {
-      schemaVersion: 7,
+      schemaVersion: this.parseObject(session.experimentSnapshot).meeting13 ? 8 : 7,
+      ...(this.parseObject(session.experimentSnapshot).meeting13 ? {
+        meeting13: {
+          policy:this.parseObject(session.experimentSnapshot).meeting13,
+          reading:session.readingCredits.filter(c=>c.participantId===participantId),
+          receipts:session.researchReceipts.filter(r=>r.participantId===participantId).map(r=>r.eventId),
+          snapshots:role==='B'?session.tasks.filter(t=>t.phase==='FORMAL'&&this.taskTouchesParticipant(t,role))
+            .map(t=>({taskAssignmentId:t.id,...this.nodes13(t)})):undefined,
+        },
+      }:{}),
       admission: admissionVariables(session.admissions?.find(r=>r.participantId===participantId)),
       presence: this.presenceVariables(session, participantId, role),
       ...formal,
@@ -1390,19 +1416,113 @@ export class ExportService {
     };
   }
 
+  private conditions13(session:SessionExportRecord){
+    const snapshot=this.parseObject(session.experimentSnapshot);
+    const policy=this.parseObject(snapshot.meeting13);
+    if(!snapshot.meeting13)return {};
+    return {bankHash:policy.bankHash,policyHash:digest13(policy.policy),sidePairingVersion:snapshot.sidePairingVersion,
+      paperCondition:snapshot.paperCondition,attentionRegime:snapshot.attentionRegime,collabSetting:snapshot.collabSetting,
+      sideCorrectPoints:snapshot.sideCorrectPoints,scoringRulesVersion:snapshot.scoringRulesVersion};
+  }
+
+  private nodes13(task:SessionExportRecord['tasks'][number]) {
+    if(!task.meeting13Evidence) return {};
+    const evidence=this.parseObject(task.meeting13Evidence);
+    const out:Record<string,unknown>={meeting13Evidence:evidence};
+    for(const [node,key] of Object.entries({review:'review',preUnlock:'pre_unlock',preViewA:'pre_view_a',final:'final'})){
+      const snap=this.parseObject(evidence[key]);
+      if(!snap.capturedAt) continue;
+      const draft=this.parseObject(snap.draft);
+      const form=this.parseObject(draft.normal48);
+      const count=(rows:unknown)=>Array.isArray(rows)?rows.filter(r=>r?.text?.trim()).length:null;
+      out[node+'At']=snap.capturedAt;
+      out[node+'Revision']=snap.revision;
+      out[node+'ImportantOpportunityCount']=count(draft.opportunities);
+      out[node+'ImportantRiskCount']=count(draft.risks);
+      out[node+'Decision']=draft.finalDecision;
+      out[node+'Confidence']=draft.confidence;
+      let conflict=false;
+      for(const direction of ['opportunity','risk']){
+        let ones=0;
+        for(const source of ['own','mentioned','other']){
+          const cell=this.parseObject(this.parseObject(form[source])[direction]);
+          const ids=Array.isArray(cell.selected)?cell.selected:[];
+          if(ids.includes(1)) ones++;
+          const prefix=node+source[0].toUpperCase()+source.slice(1)+direction[0].toUpperCase()+direction.slice(1);
+          out[prefix+'Ids']=ids;
+          out[prefix+'ZeroSelected']=cell.zeroSelected===true;
+          out[prefix+'Unanswered']=!ids.length&&!cell.zeroSelected;
+          out[prefix+'Count']=ids.length|| (cell.zeroSelected?0:null);
+        }
+        if(ones>1) conflict=true;
+      }
+      out[node+'Material1Conflict']=draft.normal48?conflict:null;
+    }
+    const firstMaterials=this.parseObject(evidence.first_materials);
+    out.firstMaterialsAt=firstMaterials.capturedAt;
+    out.firstMaterialsRevision=firstMaterials.revision;
+    const before=this.parseObject(evidence.pre_unlock);
+    const after=this.parseObject(evidence.final);
+    if(before.draft&&after.draft) {
+      const fields=(data:unknown)=>{
+        const draft=this.parseObject(data);
+        const grid=this.parseObject(draft.normal48);
+        return [...['own','mentioned','other'].flatMap(key=>['opportunity','risk'].map(direction=>{
+          const cell=this.parseObject(this.parseObject(grid[key])[direction]);
+          return [cell.zeroSelected,Array.isArray(cell.selected)?[...cell.selected].sort():null];
+        })),draft.opportunities,draft.risks,draft.finalDecision,draft.confidence];
+      };
+      const final=fields(after.draft);
+      const changes=fields(before.draft).filter((field,i)=>JSON.stringify(field)!==JSON.stringify(final[i])).length;
+      out.changedSinceUnlock=changes>0;
+      out.changedFieldCount=changes;
+    }
+    return out;
+  }
+
   private addResearchRows(
     tables: ResearchTables, session: SessionExportRecord, participant: ParticipantExportRecord,
     partnerParticipantId: string | undefined, v: ReturnType<ExportService['buildVariables']>,
     ts: ReturnType<ExportService['buildTimestamps']>,
   ) {
     const { participantId, role, sessionCode } = v;
-    const base = { sessionCode, participantId, role, experimentCondition: session.experimentCondition };
+    const snapshot=this.parseObject(session.experimentSnapshot);
+    const modern=Boolean(snapshot.meeting13);
+    const base = { ...this.conditions13(session), sessionCode, participantId, role, experimentCondition: session.experimentCondition,
+      conditionDesignVersion:snapshot.conditionDesignVersion,taskFormVariant:this.parseObject(snapshot.taskFormVariant)[role??''],
+      aiWelcomeVersion:snapshot.aiWelcomeVersion };
+    const visits=new Map<string,Record<string,unknown>>();
+    const receipts=(session.researchReceipts??[]).filter(e=>e.participantId===participantId)
+      .map(e=>({...e,data:this.parseObject(e.body)}));
+    const counts:Record<string,number>={};
+    const details=new Map<string,Record<string,unknown>>();
+    const tally=(key:string,n=1)=>{counts[key]=(counts[key]??0)+n;};
+    if(modern && ts.formalWorkSegments.some(segment=>segment.startedAt)) {
+      for(const key of ['laterCount','goCount','entryCount','confirmEnterCount','confirmStayCount','confirmUnselectedCount','materialActionCount']) tally(key,0);
+      for(const e of receipts) {
+        if(e.kind==='material') tally('materialActionCount');
+        if(e.kind!=='entry') continue;
+        tally('entryCount');
+        const d=e.data;
+        const choice=receipts.find(r=>r.kind==='choice'&&r.data.id===d.id);
+        const confirm=receipts.find(r=>r.kind==='confirm'&&r.data.id===d.id);
+        if(d.confirm) tally(!choice||choice.data.outcome==='unselected_segment_end'?'confirmUnselectedCount':
+          choice.data.outcome==='enter'?'confirmEnterCount':'confirmStayCount');
+        const key=d.visitId??receipts.find(r=>r.kind==='closed'&&r.data.id===d.id)?.data.visitId;
+        const visit=key?ts.sideSwitches.find(row=>row.visitId===key && row.segmentIndex===e.segmentIndex):undefined;
+        const link={entryId:d.id,entrySource:d.source,reminderId:d.reminderId,confirmId:d.confirm?d.id:null};
+        if(visit) visits.set(String(visit.switchId),link);
+        tables.add('reminders',{...base,switchId:visit?.switchId,recordKind:'entry',recordId:d.id,entryId:d.id,entrySource:d.source,
+          workSegment:(e.segmentIndex+1)/2,segmentIndex:e.segmentIndex,reminderId:d.reminderId??d.linkedId,
+          confirmId:d.confirm?d.id:null,pendingCountAtClick:d.pendingCount,
+          taskAssignmentId:d.taskAssignmentId,companyId:d.companyId,
+          shownAt:confirm?.clientAt,shown:confirm?true:null,visibleMs:choice?.data.visibleMs,
+          pendingCountAtShow:confirm?.data.pendingCount,aiStreamingAtShow:confirm?.data.aiStreaming,
+          resolvedAt:choice?.clientAt,outcomeDetail:choice?.data.outcome,durationMs:choice?.data.durationMs});
+      }
+    }
     const flag = (code: string, detail: string, reference?: string) =>
       tables.add('quality', { ...base, flag: code, detail, reference });
-    tables.add('participants', {
-      ...base, ...v.treatments, ...v.ai, ...v.mainline, ...v.sideTask, ...v.timing, ...v.presence, ...v.admission,
-      ...v.questionnaire, phone: participant.phone, partnerParticipantId, qualityFlags: v.qualityFlags,
-    });
     for (const code of v.qualityFlags) flag(code, '见 variables.json.qualityFlags 与 online_integrity.json');
     for (const code of ts.qualityFlags) flag(code, '见 timestamps.json.qualityFlags');
     if (!v.treatments.scoringRulesVersion) flag('missing_rules_version', '旧局不按现行规则补分');
@@ -1416,7 +1536,13 @@ export class ExportService {
       const task = session.tasks.find(t => t.id === timeline.taskAssignmentId)!;
       const metadata = this.buildCompanyMetadata(session, task, role);
       const answer = this.buildAnswerContent(task, role);
+      if(modern&&role==='B'&&task.bCanSubmitAt&&!this.parseObject(task.meeting13Evidence).pre_unlock) flag('unlock_snapshot_missing','缺少开放前草稿',task.id);
+      const memo=this.parseObject(task.aDraft).handoffMemo;
+      const clues=this.parseObject(task.aDraft).materialClues;
       tables.add(role === 'A' ? 'a' : 'b', {
+        ...(modern&&role==='A'?{handoffMemo:memo,cluesMentionOrdinary:clues==null?null:JSON.stringify(clues).includes('普通'),
+          cluesMentionImportant:clues==null?null:JSON.stringify(clues).includes('重要')}:{}),
+        ...(role==='B'?this.nodes13(task):{}),
         ...base, ...timeline, ...metadata.company, ...metadata.task, ...metadata.timing, ...metadata.aiState,
         ...answer, ...answer.observations,
       });
@@ -1435,7 +1561,65 @@ export class ExportService {
       const within = (r: typeof rows[number]) => !!(segment.startedAt && segment.plannedEndsAt && r.scheduledAt
         && Date.parse(r.scheduledAt) >= Date.parse(segment.startedAt) && Date.parse(r.scheduledAt) < Date.parse(segment.plannedEndsAt));
       const scheduledInWindow = segment.startedAt && segment.plannedEndsAt ? rows.filter(within).length : null;
+      let paperDigest:string|undefined;
+      const totals:Record<string,number>={};
+      if(modern && segment.startedAt){
+        const events=receipts.filter(e=>e.segmentIndex===segment.segmentIndex);
+        const confirmations=events.filter(e=>e.kind==='entry'&&e.data.confirm);
+        const selected=confirmations.map(e=>events.find(c=>c.kind==='choice'&&c.data.id===e.data.id)?.data.outcome);
+        const plans=session.sideTaskPlans.filter(p=>p.segmentIndex===segment.segmentIndex);
+        const paper=(session as SessionExportRecord&{papers13?:{segmentIndex:number;digest:string;slots:unknown}[]}).papers13?.find(p=>p.segmentIndex===i+1);
+        const slots=Array.isArray(paper?.slots)?paper.slots:[];
+        const collab=snapshot.collabSetting==='info_collab';
+        if(!paper||digest13(slots)!==paper.digest||plans.some(p=>slots[p.queueOrder-1]?.[collab?'collab':'neutral']!==p.item.itemCode))
+          flag('paper_mismatch','区组卷与本段计划不一致',String(i+1));
+        paperDigest=paper?.digest;
+        for(const p of plans) details.set(p.id,{pairedItemCode:slots[p.queueOrder-1]?.[collab?'neutral':'collab']});
+        Object.assign(totals,{
+          sharedCount:plans.filter(p=>p.slotRole==='shared_neutral').length,
+          exclusiveCount:plans.filter(p=>p.slotRole!=='shared_neutral').length,
+          totalChars:plans.reduce((n,p)=>n+(p.itemCharCount??0),0),
+          entryCount:events.filter(e=>e.kind==='entry').length,
+          materialActionCount:events.filter(e=>e.kind==='material').length,
+          confirmEnterCount:selected.filter(s=>s==='enter').length,
+          confirmStayCount:selected.filter(s=>typeof s==='string'&&s.startsWith('stay_')).length,
+          confirmUnselectedCount:selected.filter(s=>!s||s==='unselected_segment_end').length,
+          laterCount:events.filter(e=>e.kind==='choice'&&e.data.outcome==='later').length,
+          goCount:events.filter(e=>e.kind==='choice'&&e.data.outcome==='go').length,
+        });
+      }
+      if(modern && segment.startedAt) for(const type of ['modal','ticker']){
+        for(const state of ['Planned','Shown','Skipped','Unknown']) totals[type+state+'Count']=0;
+        for(const plan of session.sideTaskPlans.filter(p=>p.segmentIndex===segment.segmentIndex&&p.plannedReminderType===type)){
+          const related=receipts.filter(r=>r.data.id===plan.id||r.data.planId===plan.id);
+          const shown=related.find(r=>r.kind==='shown');
+          const skipped=related.find(r=>r.kind==='skipped');
+          const choice=related.find(r=>r.kind==='choice');
+          const permitted=related.some(r=>r.kind==='permit');
+          const state=shown?'Shown':skipped&&(!permitted||skipped.data.reason!=='missed_while_disconnected_or_reload')?'Skipped':'Unknown';
+          if(shown&&!permitted) flag('timing_uncertain','呈现回执未关联服务端许可',plan.id);
+          totals[type+'PlannedCount']++;
+          totals[type+state+'Count']++;
+          if(state==='Unknown' && plan.scheduledAt && plan.scheduledAt.getTime()<=Date.now())
+            flag('missing_receipt','缺少呈现或跳过回执',plan.id);
+          if(related.filter(r=>r.kind==='shown').length>1) flag('duplicate_display','多次展示回执',plan.id);
+          if(choice?.data.outcome==='go') tally('goCount');
+          if(choice?.data.outcome==='later') tally('laterCount');
+          const detail={reminderShown:shown?true:state==='Skipped'?false:null,reminderSkipReason:state==='Skipped'?skipped?.data.reason:null,
+            modalChoice:choice?.data.outcome};
+          details.set(plan.id,{...details.get(plan.id),...detail});
+          tables.add('reminders',{...base,recordKind:type,recordId:plan.id,planId:plan.id,reminderId:plan.id,
+            segmentIndex:plan.segmentIndex,workSegment:i+1,queueOrder:plan.queueOrder,plannedAt:plan.scheduledAt,
+            shownAt:shown?.clientAt,resolvedAt:choice?.clientAt,durationMs:choice?.data.durationMs,
+            visibleMs:choice?.data.visibleMs,aiStreamingAtShow:shown?.data.aiStreaming,
+            taskAssignmentId:shown?.data.taskAssignmentId,companyId:shown?.data.companyId,
+            shown:detail.reminderShown,skipReason:detail.reminderSkipReason,pendingCountAtShow:shown?.data.pendingCount,
+            outcomeGroup:state,outcomeDetail:choice?.data.outcome});
+        }
+      }
+      for(const [key,n] of Object.entries(totals)) if(/^(modal|ticker)/.test(key)) tally(key,n);
       tables.add('segments', {
+        ...totals,paperDigest,creditedMs:session.readingCredits?.find(c=>c.participantId===participantId&&c.segmentIndex===i+1)?.creditedMs,
         scheduleVersion: schedule.version, intervalSec: schedule.sideTaskContinuousIntervalSec,
         jitterSec: schedule.sideTaskContinuousJitterSec, batchTriggerSec: schedule.sideTaskBatchTriggerSec,
         scheduledInWindow,
@@ -1454,7 +1638,7 @@ export class ExportService {
       if (segment.durationMs !== null && (segment.validDurationMs! < 0 || segment.validDurationMs! > segment.durationMs ||
         segment.validMainMs! + segment.validSideMs! !== segment.validDurationMs))
         flag('time_balance', '时长分解不平衡', String(i+1));
-      if (rows.length !== 40) flag('side_plan_size', `本段有${rows.length}个计划，核对版本`, String(i+1));
+      if (rows.length !== (modern?60:40)) flag('side_plan_size', `本段有${rows.length}个计划，核对版本`, String(i+1));
       if (scheduledInWindow !== null && scheduledInWindow !== rows.length)
         flag('side_schedule_window', `段内计划${scheduledInWindow}/${rows.length}，核对提前、越界或未排程`, String(i+1));
       if (segment.actualCompletedAt && rows.some(r => !r.releaseEventAt))
@@ -1462,8 +1646,11 @@ export class ExportService {
     }
     for (const row of side) {
       const value = v.treatments.sideCorrectPoints;
+      const plan=session.sideTaskPlans.find(p=>p.id===row.planId);
       tables.add('side', { ...base, ...row,
-        points: typeof value !== 'number' || (row.answeredAt ? row.isCorrect === null : !row.shownAt) ? null : row.isCorrect ? value : 0,
+        ...details.get(row.planId),slotRole:plan?.slotRole,itemCharCount:plan?.itemCharCount,
+        plannedReminderType:plan?.plannedReminderType,sideCorrectPoints:modern?value:null,
+        points: typeof value !== 'number' || (row.answeredAt ? row.isCorrect === null : modern?!row.releaseEventAt:!row.shownAt) ? null : row.isCorrect ? value : 0,
       });
       if (row.answeredAt && (row.reactionTimeMs === null || row.isCorrect === null))
         flag('side_answer_incomplete', '作答缺反应时或正误', row.planId);
@@ -1474,7 +1661,14 @@ export class ExportService {
       if (clicks.length && !row.answeredAt) flag('side_answer_unconfirmed', '有点击无入库答案，不补交', row.planId);
       if (clicks.length > 1) flag('side_multiple_clicks', '多次点击，按入库答案核查', row.planId);
     }
-    for (const visit of ts.sideSwitches) tables.add('switches', { ...base, ...visit, ...this.parseObject(visit.restart) });
+    tables.add('participants', {
+      ...counts,
+      ...(modern?{paperCondition:snapshot.paperCondition,attentionRegime:snapshot.attentionRegime,collabSetting:snapshot.collabSetting,
+        sidePairingVersion:snapshot.sidePairingVersion,bankHash:this.parseObject(snapshot.meeting13).bankHash}:{}),
+      ...v.treatments, ...base, ...v.ai, ...v.mainline, ...v.sideTask, ...v.timing, ...v.presence, ...v.admission,
+      ...v.questionnaire, phone: participant.phone, partnerParticipantId, qualityFlags: v.qualityFlags,
+    });
+    for (const visit of ts.sideSwitches) tables.add('switches', { ...base, ...visit, ...visits.get(String(visit.switchId)), ...this.parseObject(visit.restart), restartDelayIncludingMaterialMs:visit.restartDelayIncludingMaterialMs, recoveryCensorReason:visit.recoveryCensorReason });
     const requests = new Map<string, typeof messages>();
     for (const message of messages) {
       const rows = requests.get(message.requestId) ?? [];
@@ -1494,6 +1688,7 @@ export class ExportService {
         flag('ai_first_visible_missing', '未确认首可见，不按零处理', requestId);
       tables.add('ai', {
         ...base, ...first, ...this.aiMeasurements(reply ?? first),
+        captureAllowed:modern?Boolean(v.treatments.aiEnabled)&&this.messagePhase(first)==='FORMAL'&&this.segmentAiLevel(session,this.workSegmentFromSegmentIndex(first.segmentIndex)??0)==='ADVANCED':null,
         workSegment: this.workSegmentFromSegmentIndex(first.segmentIndex),
         startedAt: user?.createdAt, endedAt: reply?.completedAt, ...wait,
         phase: this.messagePhase(first), userCount: users.length, assistantCount: replies.length,
@@ -2895,7 +3090,21 @@ export class ExportService {
         a.segmentIndex === event.segmentIndex && Date.parse(a.at) >= endTime &&
         Date.parse(a.at) <= segmentInterval.end && (!next || Date.parse(a.at) < +next.serverTime) &&
         a.taskAssignmentId === target) : null;
+      const recovery: Record<string,unknown>={};
+      if(this.parseObject(session.experimentSnapshot).meeting13){
+        const limit=Math.min(segmentInterval.end, next?+next.serverTime:Infinity,
+          windows.find(w=>w.id===target)?.end??Infinity,
+          ...exclusions.disconnect.filter(w=>w.end>endTime).map(w=>Math.max(w.start,endTime)),
+          ...session.researchReceipts.filter(r=>r.participantId===participantId&&r.kind==='shown'&&+r.receivedAt>=endTime).map(r=>+r.receivedAt));
+        const material=explicit&&target?session.researchReceipts.find(r=>r.participantId===participantId&&r.kind==='material'&&
+          r.segmentIndex===event.segmentIndex&&this.parseObject(r.body).taskAssignmentId===target&&+r.receivedAt>=endTime&&+r.receivedAt<limit):null;
+        const main=restartActivity?Date.parse(restartActivity.at):Infinity;
+        const first=Math.min(material?+material.receivedAt:Infinity,main);
+        if(explicit&&target&&first<limit) recovery.restartDelayIncludingMaterialMs=first-endTime;
+        else recovery.recoveryCensorReason=!explicit?'no_return':!target?'no_company':limit===segmentInterval.end?'segment_end':'interrupted';
+      }
       sideSwitches.push({
+        ...recovery,
         switchId: event.id,
         visitId, closeEventId: returned?.id ?? late?.id ?? null, intervalEndAt: new Date(endTime).toISOString(),
         lateCloseMs: late ? +late.serverTime - endTime : null,
@@ -3061,7 +3270,7 @@ export class ExportService {
     if (workIntervals.length < 3)
       qualityFlags.add('missing_work_segment_boundary');
     return {
-      schemaVersion: 4,
+      schemaVersion:this.parseObject(session.experimentSnapshot).meeting13?5:4,
       generatedAt: new Date().toISOString(),
       sessionCode: session.code,
       participantId,

@@ -2,6 +2,7 @@
 import { participantFetch } from '@/lib/participant-fetch';
 
 import { useSessionRuntime } from '@/lib/session-runtime';
+import { meeting13 } from '@/content/meeting-13';
 import { guide } from '@/content/meeting-1213';
 import { idempotencyHeaders } from '@/lib/idempotency';
 import { useRouter } from 'next/navigation';
@@ -50,6 +51,7 @@ function TaskOneContent() {
 export default function InstructionPage() {
   const router = useRouter();
   const { runtime, loading } = useSessionRuntime();
+  const intro = runtime?.meeting13 ? meeting13[runtime.assignedRole==='A'?'42E':'42F'] : null;
   const [role, setRole] = useState<'A' | 'B' | null>(null);
   const [sessionCode, setSessionCode] = useState<string | null>(null);
   const [participantId, setParticipantId] = useState<string | null>(null);
@@ -141,7 +143,7 @@ export default function InstructionPage() {
                 <div>
                   <h1 className="text-[22px] font-semibold text-[#1d2129]">开始前，请先阅读以下提示</h1>
                   <p className="mt-2 text-[14px] leading-6 text-[#86909c]">
-                    下面内容会帮助你了解实验流程、计分方式和当前任务。阅读完成后进入任务表阅读页。
+                    {intro?.[1] ?? '下面内容会帮助你了解实验流程、计分方式和当前任务。阅读完成后进入任务表阅读页。'}
                   </p>
                 </div>
                 {role ? (
@@ -154,6 +156,14 @@ export default function InstructionPage() {
 
             {/* 内容 */}
             <div className="px-5 pb-2 sm:px-10">
+              {intro ? <div className='space-y-3 py-7 text-sm leading-7 text-[#4e5969]'>
+                {intro.slice(3,73).map((line,j)=>{
+                  const i=j+3;
+                  if(i===24) return <table key={i} className='w-full table-fixed border-collapse text-left'><thead><tr>{intro.slice(24,27).map(h=><th key={h} className='border bg-[#f4f9ff] p-2'>{h}</th>)}</tr></thead><tbody>{[27,32].map(k=><tr key={k}><th className='w-16 border p-2'>{intro[k]}</th>{[1,3].map(n=><td key={n} className='border p-2 align-top'>{intro[k+n]}<br/>{intro[k+n+1]}</td>)}</tr>)}</tbody></table>;
+                  if((i>24 && i<37) || !line) return null;
+                  return <p key={i} className={[3,9,12,15,39,46,51,56,61,69].includes(i)?'font-semibold text-[#165dba]':'whitespace-pre-wrap'}>{line}</p>;
+                })}
+              </div> : <>
               {/* 一、通用指导语 */}
               <section className="py-7">
                 <SectionHeader num="一" title="通用指导语" />
@@ -207,6 +217,7 @@ export default function InstructionPage() {
                   <p>参加实验是自愿的，点击“我已阅读，进入下一步”，即表示你已阅读并理解以上说明，并同意参加本实验。</p>
                 </div>
               </section>
+              </>}
             </div>
 
             {/* 底部 */}
@@ -218,7 +229,7 @@ export default function InstructionPage() {
                 disabled={starting || !role || !sessionCode || !participantId}
                 className="h-10 w-full rounded-lg bg-[#1e80ff] px-8 text-[14px] font-semibold text-white shadow-sm transition hover:bg-[#1168e3] active:scale-[0.98] disabled:opacity-60 sm:w-auto"
               >
-                {starting ? '正在进入下一步...' : '我已阅读，进行下一步'}
+                {starting ? '正在进入下一步...' : intro?.[74] ?? '我已阅读，进行下一步'}
               </button>
             </footer>
           </div>

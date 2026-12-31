@@ -7,12 +7,14 @@ import { OnlineIntegrityGuard } from '@/components/online-integrity-guard';
 import { idempotencyHeaders } from '@/lib/idempotency';
 import { useSessionRuntime, useTaskDraft } from '@/lib/session-runtime';
 import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { useEffect,useRef } from 'react';
+import { ReminderEntry } from '@/components/reminder-entry';
 
 const serverBaseUrl = process.env.NEXT_PUBLIC_SERVER_BASE_URL ?? 'http://localhost:3001';
 
 export default function WorkspaceBFeedbackPage() {
   const router = useRouter();
+  const visitRef=useRef('');
   const { bootstrap, runtime, loading, connectionStatus, pendingDraftCount } = useSessionRuntime();
   const currentTaskId = runtime?.currentTask?.id;
   const { draft } = useTaskDraft(bootstrap?.sessionCode, runtime?.phase === 'formal_work' ? currentTaskId : undefined, 'B', 'feedback');
@@ -58,6 +60,10 @@ export default function WorkspaceBFeedbackPage() {
 
   return (
     <main className="h-screen w-screen overflow-hidden bg-[#f0f2f5] text-sm text-[#1d2129]">
+      {bootstrap && runtime?.meeting13 && runtime.phase==='formal_work' && <ReminderEntry trackingOnly visitRef={visitRef}
+        config={runtime.sideTaskConfig.reminders} participantId={bootstrap.participantId} code={bootstrap.sessionCode}
+        segment={runtime.segmentIndex} taskAssignmentId={currentTaskId} companyId={runtime.currentTask?.company?.id}
+        pending={runtime.sideTaskQueue.filter(p=>!p.answered).length} expanded={false} open={()=>{}} />}
       <OnlineIntegrityGuard bootstrap={bootstrap} runtime={runtime} />
       <div className="flex h-full flex-col">
         <SessionTopbar

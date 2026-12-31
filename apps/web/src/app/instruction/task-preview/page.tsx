@@ -123,7 +123,7 @@ export default function TaskPreviewInstructionPage() {
       setRemaining((value) => Math.max(0, value - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [role]);
+  }, [role,runtime?.aForm13,runtime?.bForm13]);
 
   const canContinue = Boolean(role && sessionCode && participantId && remaining === 0 && !submitting);
 
@@ -150,7 +150,7 @@ export default function TaskPreviewInstructionPage() {
   const taskPreview = useMemo(() => {
     if (role === 'B') {
       return (
-        <BTaskEditor
+        <BTaskEditor variant={runtime?.bForm13}
           sessionCode="instruction-preview"
           company={previewCompany}
           disabled
@@ -160,7 +160,7 @@ export default function TaskPreviewInstructionPage() {
       );
     }
     return (
-      <ATaskEditor
+      <ATaskEditor variant={runtime?.aForm13}
         sessionCode="instruction-preview"
         company={previewCompany}
         disabled
@@ -168,10 +168,10 @@ export default function TaskPreviewInstructionPage() {
         segmentIndex={0}
       />
     );
-  }, [role]);
+  }, [role,runtime?.aForm13,runtime?.bForm13]);
 
   return (
-    <main className="flex min-h-screen flex-col bg-[#f0f2f5]">
+    <main className="flex min-h-screen w-full min-w-0 max-w-full flex-col bg-[#f0f2f5]">
       <nav
         className="flex h-[52px] shrink-0 items-center border-b border-[#eaecf0] bg-white px-5"
         style={{ boxShadow: 'var(--shadow-topbar)' }}
@@ -200,7 +200,7 @@ export default function TaskPreviewInstructionPage() {
             </div>
           </header>
 
-          <div className="no-scrollbar min-h-0 flex-1 overflow-y-auto bg-[#f7f8fa] px-3 py-3">
+          <div className="min-h-0 min-w-0 w-full flex-1 overflow-auto bg-[#f7f8fa] px-3 py-3">
             {taskPreview}
           </div>
 

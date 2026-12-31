@@ -128,16 +128,16 @@ async function run(){
   const zip=await JSZip.loadAsync(fs.readFileSync(job.archivePath),{checkCRC32:true});
   const json=async name=>JSON.parse(await zip.file(name).async('string'));
   const manifest=await json('manifest.json');
-  assert.equal(manifest.analysis.schemaVersion,6);
+  assert.equal(manifest.analysis.schemaVersion,8);
   assert.equal(manifest.aiConfigs.archived.length,1);
   assert.deepEqual(manifest.aiConfigs.missing,[]);
   const configPath=`ai_config/${manifest.aiConfigs.archived[0]}`;
   assert.equal(await zip.file(`${configPath}/task1_system_prompt.txt`).async('string'),'任务一\n');
   assert.equal(await zip.file(`${configPath}/task2_system_prompt.txt`).async('string'),'任务二');
   assert.equal((await json('variable_implementation_summary.json')).missingSource.length,0);
-  assert.equal(zip.file(/^analysis\/.*\.csv$/).length,11);
+  assert.equal(zip.file(/^analysis\/.*\.csv$/).length,12);
   const dict=await zip.file('analysis/字段字典.md').async('string');
-  assert((await zip.file('analysis/分析入门.md').async('string')).includes('11 张表如何拼'));
+  assert((await zip.file('analysis/分析入门.md').async('string')).includes('12 张表如何拼'));
   for(const {name,fields} of Object.values(schema)){
     const data=await zip.file(`analysis/${name}`).async('string');
     assert.equal(data.charCodeAt(0),65279);

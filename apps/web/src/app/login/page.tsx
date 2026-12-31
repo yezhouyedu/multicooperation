@@ -26,7 +26,7 @@ export default function LoginPage() {
       const res = await fetch(`${serverBaseUrl}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone: trimmed, admissionVersion: 1, identity: identity ? { ticket: identity.ticket, values } : undefined }),
+        body: JSON.stringify({ phone: trimmed, admissionVersion: 1, meeting13Client: true, identity: identity ? { ticket: identity.ticket, values } : undefined }),
         cache: 'no-store',
       });
       const data = await res.json();
