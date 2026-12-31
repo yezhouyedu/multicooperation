@@ -1,3 +1,4 @@
+import { AdminService } from '../admin/admin.service';
 import { ParticipantRole } from '@prisma/client';
 import { formalQuestionnaireTemplate } from '../questionnaire/three-chapter-v1-1';
 import { ExperimentService } from './experiment.service';
@@ -98,5 +99,40 @@ describe('V3.0 questionnaire display logic', () => {
       .find((candidate) => candidate.code === 'POST-INT-03');
     expect((service as any).questionnaireItemVisible(item, { 'POST-INT-01': '没有' })).toBe(false);
     expect((service as any).questionnaireItemVisible(item, { 'POST-INT-01': '有' })).toBe(true);
+  });
+});
+
+
+describe('meeting 13 final questionnaire', () => {
+  it('preserves the reminder section and stable, single-choice recognition in both roles', () => {
+    for (const role of [ParticipantRole.A, ParticipantRole.B]) {
+      const read = () => buildQuestionnaire({ condition: 'A2', role, kind: 'post_survey', workSegment: null });
+      const form = read();
+      expect(form.templateVersion).toBe('three_chapter_v3_2_20261231');
+      expect(form.displayedItemCodes).not.toContain('MC2-01');
+      expect(form.items).toContainEqual(expect.objectContaining({ code: 'MC2-02', type: 'scale', min: 1, max: 7,
+        prompt: '在正式工作段中，你感觉系统主动提醒你处理任务2的频率如何？', minLabel: '非常低', maxLabel: '非常高' }));
+      const recognition = form.items.find((item: any) => item.code === 'MC3-02');
+      expect(recognition.type).toBe('single');
+      expect(recognition.options).toHaveLength(4);
+      expect(recognition.options[3]).toBe('没有印象或记不清。');
+      expect(read().items).toEqual(form.items);
+      const service = new ExperimentService({} as never, {} as never);
+      const orders = Array.from({ length: 32 }, (_, i) => (service as any).deterministicOptionOrder(recognition.options, `session:${i}`));
+      expect(new Set(orders.map(o => o.join('|'))).size).toBeGreaterThan(1);
+      for (const order of orders) {
+        expect(order[3]).toBe(recognition.options[3]);
+        expect(order.slice(0, 3).sort()).toEqual(recognition.options.slice(0, 3).sort());
+      }
+      expect((service as any).deterministicOptionOrder(['没有印象', '其他'], 'old')).toEqual(['其他', '没有印象']);
+    }
+  });
+
+  it('returns the configured v3.2 items in Admin without substituting quiz content', async () => {
+    const admin = Object.create(AdminService.prototype);
+    admin.ensureExperimentConfig = async () => ({ activeQuestionnaireTemplate: { items: formalQuestionnaireTemplate } });
+    const { config } = await admin.getExperimentConfig();
+    expect(config.questionnaireTemplate.items.version).toBe('three_chapter_v3_2_20261231');
+    expect(config.questionnaireTemplate.items).toEqual(formalQuestionnaireTemplate);
   });
 });

@@ -47,6 +47,7 @@ function isAnswered(item: QuestionnaireItem, value: AnswerValue | undefined) {
     const numeric = Number(value);
     if (!Number.isFinite(numeric) || numeric < Math.max(0, item.min ?? 0) || (item.max !== undefined && numeric > item.max)) return false;
   }
+  if (item.code === 'MC3-02' && item.type === 'single') return typeof value === 'string' && item.options.includes(value);
   if (!item.required) return true;
   if (Array.isArray(value)) return value.length > 0;
   return value !== undefined && String(value).trim() !== '';

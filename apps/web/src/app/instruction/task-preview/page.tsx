@@ -117,13 +117,15 @@ export default function TaskPreviewInstructionPage() {
     }
   }, [loading, router, runtime]);
 
+  const previewReady = !loading && Boolean(runtime && role);
   useEffect(() => {
+    if (!previewReady) return;
     setRemaining(minReadSeconds);
     const timer = window.setInterval(() => {
       setRemaining((value) => Math.max(0, value - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [role,runtime?.aForm13,runtime?.bForm13]);
+  }, [previewReady, role]);
 
   const canContinue = Boolean(role && sessionCode && participantId && remaining === 0 && !submitting);
 
@@ -169,6 +171,8 @@ export default function TaskPreviewInstructionPage() {
       />
     );
   }, [role,runtime?.aForm13,runtime?.bForm13]);
+
+  if (loading || !runtime) return <main aria-busy="true" className="min-h-screen bg-[#f0f2f5]" />;
 
   return (
     <main className="flex min-h-screen w-full min-w-0 max-w-full flex-col bg-[#f0f2f5]">

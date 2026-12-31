@@ -98,7 +98,7 @@ export default function WorkspaceAPage() {
   const isPractice = runtime?.phase === 'practice';
 
   return (
-    <main className="h-screen w-screen overflow-hidden bg-[#f0f2f5] text-sm text-[#1d2129]">
+    <main className="fixed inset-0 overflow-hidden bg-[#f0f2f5] text-sm text-[#1d2129]">
       <OnlineIntegrityGuard bootstrap={bootstrap} runtime={runtime} />
       <div className="flex h-full flex-col">
         <SessionTopbar

@@ -162,7 +162,7 @@ export default function PreSegmentInstructionPage() {
           <div className="mb-2 text-sm font-medium text-[#86909c]">{workSegmentLabel(instruction?.workSegment)}</div>
           <h1 className="text-2xl font-semibold text-[#1d2129]">阅读材料</h1>
 
-          <div className="mt-6 rounded-lg border border-[#e5e6eb] bg-[#f7f8fa] p-5 text-[16px] leading-8 text-[#1d2129]">
+          <div className="mt-6 whitespace-pre-line rounded-lg border border-[#e5e6eb] bg-[#f7f8fa] p-5 text-[16px] leading-8 text-[#1d2129]">
             {instruction?.body ?? '正在加载阅读材料...'}
           </div>
 

@@ -70,7 +70,7 @@ const section = (title: string, items: QuestionnaireItem[], description?: string
 
 export const formalQuestionnaireTemplate = {
   schemaVersion: 2,
-  version: 'three_chapter_v3_1_20261010',
+  version: 'three_chapter_v3_2_20261231',
   title: '实验后问卷',
   recruitmentExcluded: true,
   segmentSurvey: section('工作段回顾', [
@@ -123,8 +123,7 @@ export const formalQuestionnaireTemplate = {
         agreement('POST-FAT-01', '到实验后期，我的疲劳明显影响了表现。', '整体疲劳', 8),
       ]),
       section('任务 2 到达与提醒感知', [
-        single('MC2-01', '就你的实际感受而言，任务 2 的新题在可作答列表中出现的方式更接近哪一种？', '主观到达方式感知', 1, ['一题一题陆续出现', '多题集中出现', '没有注意', '无法判断']),
-        scale('MC2-02', '你看到任务 2 提醒的频率如何？', '提醒频率感知', 2, '很低', '很高'),
+        scale('MC2-02', '在正式工作段中，你感觉系统主动提醒你处理任务2的频率如何？', '提醒频率感知', 2, '非常低', '非常高'),
       ]),
       section('线上实施情况', [
         single('POST-INT-01', '正式工作段中，除下一题单独询问的实验网站外 AI 使用外，你是否出现过其他与实验要求不一致的情况？例如较长时间离开实验、使用实验网站之外的网页或软件帮助处理任务，或请他人帮助。', '总体异常自报', 1, ['没有', '有']),
@@ -137,9 +136,9 @@ export const formalQuestionnaireTemplate = {
       ], '本部分回答用于评估线上实验实施情况，请按照实际情况作答。如实回答本身不会改变已经产生的实验报酬。'),
       section('文本主题识别', [{
         code: 'MC3-02',
-        prompt: '以下哪些主题在工作段开始前或休息后阅读的文本中出现过？请选择你确实记得的内容。',
-        type: 'multi', construct: '文本主题识别', reverse: false, required: true, order: 1,
-        options: ['行业运行和市场变化', '成员之间的信息互补', '资料来源的核验和记录', '团队成员对最终结果的共同责任', '企业经营与技术动态', '政策或监管变化', '其他', '没有印象'],
+        prompt: '回想三个正式工作段开始前阅读的短文，这些短文主要讲述了哪方面的内容？',
+        type: 'single', construct: '文本主题识别', reverse: false, required: true, order: 1,
+        options: ['研究人员如何介绍、展示和使用投资研究报告。', '研究人员如何通过信息传递和相互协助完善投资判断。', '研究人员如何根据市场变化调整投资策略。', '没有印象或记不清。'],
       }]),
       section('AI 图片功能感知', [single('MC1-03', '本实验提供的任务 1 AI 是否支持输入图片并识别图片内容？', '图片功能感知', 1, ['支持', '不支持', '不确定'])]),
       section('界面体验与任务理解', [

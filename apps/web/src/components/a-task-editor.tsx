@@ -492,7 +492,27 @@ export function ATaskEditor({
 
           <section className="space-y-3">
             <h3 className="text-[16px] font-bold">五、绩效说明</h3>
-            {copy ? copy.slice(76).map((v,i)=><p key={i} className='text-sm leading-6'>{v}</p>) : <PerformanceText personal={aText.personal} />}
+            {copy ? copy.slice(76).map((line, offset) => {
+              const index = offset + 76;
+              // Word flattens each scoring table into pairs of adjacent cells.
+              const table = (copy as readonly string[]).lastIndexOf('计分项目', index);
+              const rows = (copy as readonly string[])[table + 2] === '判断' ? 2 : 3;
+              if (table < 0 || index >= table + 2 * (rows + 1)) return <p key={index} className="text-sm leading-6">{line}</p>;
+              if (index !== table) return null;
+              return (
+                <DocTable key={index}>
+                  <thead><tr><Th className="w-36 whitespace-nowrap">{line}</Th><Th>{copy[index + 1]}</Th></tr></thead>
+                  <tbody>
+                    {Array.from({ length: rows }, (_, row) => (
+                      <tr key={row}>
+                        <Td>{copy[index + 2 + row * 2]}</Td>
+                        <Td>{copy[index + 3 + row * 2]}</Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </DocTable>
+              );
+            }) : <PerformanceText personal={aText.personal} />}
           </section>
         </div>
       </div>

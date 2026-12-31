@@ -32,7 +32,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { buildMaterialPublicUrl, normalizeMaterials } from '../admin/materials';
 import { ExperimentAuditService } from '../recording/experiment-audit.service';
-import { validateNumericAnswers } from '../questionnaire/validate-answers';
+import { validateNumericAnswers, validateRecognition } from '../questionnaire/validate-answers';
 import { arrivalSeconds, scheduleSnapshot } from './side-schedule';
 import { reading13 } from './reading13';
 import { checkNormal48 } from './normal48';
@@ -1724,6 +1724,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
       const safeAnswers = answers && typeof answers === 'object' && !Array.isArray(answers)
         ? answers
         : {};
+      validateRecognition(active.questionnaire.items, safeAnswers as Record<string, unknown>, true);
       const draft = await tx.questionnaireDraft.upsert({
         where: {
           sessionId_participantId_phase_segmentIndex: {
@@ -1774,6 +1775,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     })).filter((section: any) => section.items.length > 0);
     const submittedItems = submittedSections.flatMap((section: any) => section.items);
     validateNumericAnswers(submittedItems, answerObject);
+    validateRecognition(submittedItems, answerObject);
     const submittedCodes = new Set(submittedItems.map((item: any) => item.code));
     const submittedAnswers = Object.fromEntries(Object.entries(answerObject).filter(([key]) => {
       const baseCode = key.endsWith('__followup') ? key.slice(0, -'__followup'.length) : key;
@@ -4392,7 +4394,7 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
     const aiSection = sectionWith('POST-AI-01');
     const aiChangeSection = sectionWith('POST-AICHG-01');
     const strategySection = sectionWith('POST-STR-02');
-    const sideTaskSection = sectionWith('MC2-01');
+    const sideTaskSection = sectionWith('MC2-02') ?? sectionWith('MC2-01');
     const onlineSelfReportSection = sectionWith('POST-INT-01') ?? sectionWith('POST-ONLINE-01');
     const narrativeSection = sectionWith('MC3-02');
     const imageSection = sectionWith('MC1-03');
@@ -4468,8 +4470,8 @@ export class ExperimentService implements OnModuleInit, OnModuleDestroy {
 
   private deterministicOptionOrder(options: string[], key: string) {
     if (!Array.isArray(options) || options.length < 2) return options;
-    const fixed = options.filter((option) => option === '没有印象');
-    const shuffled = options.filter((option) => option !== '没有印象').map((option, index) => ({
+    const fixed: string[] = options.filter((option) => option === '没有印象' || option === '没有印象或记不清。');
+    const shuffled = options.filter((option) => !fixed.includes(option)).map((option, index) => ({
       option,
       score: Array.from(`${key}:${index}:${option}`).reduce((sum, char) => ((sum * 31) + char.charCodeAt(0)) >>> 0, 2166136261),
     })).sort((a, b) => a.score - b.score).map((entry) => entry.option);

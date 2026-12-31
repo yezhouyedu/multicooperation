@@ -15,3 +15,13 @@ export function validateNumericAnswers(items: Array<{ code: string; type: string
     }
   }
 }
+
+// Historical MC3-02 was multi-select. Only enforce the single-choice contract on the new item.
+export function validateRecognition(items: Array<{ code: string; type: string; options?: string[] }>, answers: Record<string, unknown>, draft = false) {
+  const item = items.find(entry => entry.code === 'MC3-02' && entry.type === 'single');
+  const value = answers['MC3-02'];
+  if (!item || (draft && value === undefined)) return;
+  if (typeof value !== 'string' || !item.options?.includes(value)) {
+    throw new BadRequestException('MC3-02 请选择一项有效答案');
+  }
+}

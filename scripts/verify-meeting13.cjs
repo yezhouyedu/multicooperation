@@ -7,7 +7,9 @@ const fs=require('node:fs');
 const req=createRequire(path.resolve(__dirname,'../apps/server/package.json'));
 const faults=process.argv.includes('--faults');
 const pressureDb=process.argv.includes('--fresh-pressure')?'mc13_pressure_3':'mc13_pressure_2';
-const dbName=faults||process.argv.includes('--pressure')?pressureDb:process.argv.includes('--upgrade')?'mc13_upgrade':'mc13_empty';
+const polish=process.argv.includes('--polish');
+if (polish && process.argv.slice(2).length !== 1) throw Error('Run --polish alone with its own local servers');
+const dbName=polish?'mc13_polish_review':faults||process.argv.includes('--pressure')?pressureDb:process.argv.includes('--upgrade')?'mc13_upgrade':'mc13_empty';
 const url=`postgresql://postgres@127.0.0.1:15483/${dbName}`;
 process.env.DATABASE_URL=url;
 const db=new (req('@prisma/client').PrismaClient)({datasources:{db:{url}}});
@@ -24,6 +26,7 @@ const aiShots=process.argv.includes('--ai-shots');
 const visuals=process.argv.includes('--visuals');
 const evidence=process.argv.includes('--evidence');
 const finish=process.argv.includes('--finish');
+if(aiShots && process.argv.includes('--reuse')) throw Error('AI screenshots require a dedicated server lifetime');
 const full=aiShots||visuals||evidence||finish||zero||process.argv.includes('--full');
 const resume=process.argv.includes('--resume');
 const pressure=process.argv.includes('--pressure');
@@ -58,7 +61,9 @@ async function exercise(page,label){
   let practice=resume||process.argv.includes('--continue-evidence');
   let segments=finish?3:process.argv.includes('--continue-evidence')?1:0;
   while(Date.now()<until){
-    const route=new URL(page.url()).pathname;
+    const location=new URL(page.url());
+    if(location.protocol==='chrome-error:') throw Error(`${label}: browser network error, check local web server lifetime`);
+    const route=location.pathname;
     const text=await page.locator('body').innerText();
     const stage=route+' '+text.slice(-45).replace(/\d+/g,'#');
     if(lastState!==stage){
@@ -225,7 +230,7 @@ async function exercise(page,label){
   throw Error(`Real-time run timed out ${label}: ${lastState}`);
 }
 async function matrix(run) {
-  assert.equal(dbName,pressure||faults?pressureDb:'mc13_empty');
+  assert.equal(dbName,polish?'mc13_polish_review':pressure||faults?pressureDb:'mc13_empty');
   const port=faults||process.argv.includes('--admin')?0:pressure?13485:13483;
   Object.assign(process.env,{STORAGE_ROOT:root,ADMIN_PASSWORD:randomUUID(),FINANCE_IDENTITY_KEY:randomBytes(32).toString('hex'),
     BASIC_API_KEY:'',ADVANCED_API_KEY:'',DEEPSEEK_API_KEY:'',OPENAI_API_KEY:''});
@@ -470,11 +475,13 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     require('node:child_process').execFileSync('python',['-X','utf8','-c',source,job.archivePath,...process.argv.slice(2)],{stdio:'inherit'});
     return;
   }
-  if(!process.argv.includes('--screens')&&!full) return;
+  if(!polish&&!process.argv.includes('--screens')&&!full) return;
+
   const frontend=path.resolve(__dirname,process.argv.includes('--isolated-web')?'../output/m13-frontend':'../apps/web');
   if(!process.argv.includes('--reuse')) web=require('node:child_process').spawn(process.execPath,['node_modules/next/dist/bin/next','start','-H','127.0.0.1','-p','13484'],
     {cwd:frontend,windowsHide:true,stdio:'inherit',env:{...process.env,NEXT_TELEMETRY_DISABLED:'1'}});
   browser=await require('playwright').chromium.launch();
+  if(polish) return require('./verify-meeting13-polish.cjs')({db,participants,browser,root,app,req});
   const live=[];
   for(const row of participants.filter(p=>(aiShots?['A2','A5']:visuals?(process.argv.includes('--additional')?['A7','A8']:['A3','A4']):evidence?['A2','A6']:zero?['A0']:full?['A1','A5']:['A0','A1','A5']).includes(p.condition))){
     for(const phone of row.phones){
@@ -579,7 +586,7 @@ async function check() {
   const summary={dbName,runId:run.id,papers:papers.length,slots:slots.length,checkedAt:new Date(),scope:'DB only'};
   fs.writeFileSync(path.join(root,dbName+'.json'),JSON.stringify(summary));
   console.log(summary);
-  if(full||faults||pressure||process.argv.includes('--matrix')||process.argv.includes('--screens')||process.argv.includes('--readback')) return matrix(run);
+  if(polish||full||faults||pressure||process.argv.includes('--matrix')||process.argv.includes('--screens')||process.argv.includes('--readback')) return matrix(run);
   if(!process.argv.includes('--db')) throw Error('Choose --db, --matrix, --pressure --upgrade, --screens, --a0, --full or --readback.');
 }
 check().catch(error=>{console.error(error.message);process.exitCode=1;}).finally(async()=>{

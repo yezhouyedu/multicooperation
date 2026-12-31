@@ -120,6 +120,8 @@ export default function InstructionPage() {
     router.push('/instruction/task-preview');
   }
 
+  if (loading || !runtime) return <main aria-busy="true" className="min-h-screen bg-[#f0f2f5]" />;
+
   return (
     <main className="flex min-h-screen flex-col bg-[#f0f2f5]">
       {/* 顶栏 */}
